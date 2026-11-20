@@ -1,0 +1,6 @@
+# Photos de clients et visuels fabricants : hors du dépôt (RGPD, droits)
+photos/
+textures/
+sorties/
+tuiles/*.npz
+__pycache__/
