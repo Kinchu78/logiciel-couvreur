@@ -1,0 +1,54 @@
+{
+ "photo": "photos/longere_avant.png",
+ "tuile": "tuiles/pommard_sable_bourgogne.json",
+ "sortie": "sorties/longere_avant_pommard.jpg",
+ "pan": {
+  "largeur_m": 65,
+  "rampant_m": 4.0,
+  "quad": [
+   [
+    258,
+    903
+   ],
+   [
+    1536,
+    660
+   ],
+   [
+    1536,
+    868
+   ],
+   [
+    258,
+    993
+   ]
+  ],
+  "polygone": [
+   [
+    258,
+    901
+   ],
+   [
+    1536,
+    656
+   ],
+   [
+    1536,
+    870
+   ],
+   [
+    258,
+    995
+   ]
+  ]
+ },
+ "occultants_clairs": true,
+ "occ_ecart": 38,
+ "occ_dil": 1,
+ "ppm": 120,
+ "sigma_lumiere": 12,
+ "force_lumiere": 0.6,
+ "exposition": 0.85,
+ "saturation": 0.9,
+ "flou_camera": 0.35
+}
