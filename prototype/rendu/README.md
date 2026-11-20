@@ -13,8 +13,8 @@ Les contours et coins des pans sont aujourd'hui saisis à la main dans le fichie
 
 ```bash
 pip install -r requirements.txt
-# textures/ : photo fabricant (non versionnée)
-python3 prep_texture.py textures/FR_MKT_PHO_PSH_TEX_TRL_1PO_Pommard_Sable_Bourgogne_001.jpg tuiles/pommard.npz
+# textures/ : photo fabricant (non versionnée, URL dans SOURCES_TEXTURES.md)
+python3 prep_texture.py textures/1PO_Pommard_Sable_Bourgogne.jpg tuiles/1PO_Pommard_Sable_Bourgogne.npz
 # photos/ : photo du toit (non versionnée)
 mkdir -p sorties && python3 render.py exemples/pavillon_pommard.json
 ```
@@ -24,6 +24,6 @@ mkdir -p sorties && python3 render.py exemples/pavillon_pommard.json
 - Exposition et saturation réglées à la main par photo.
 - Faîtage dessiné de façon simplifiée.
 - Détection de l'échafaudage par couleur : marche sur un toit sombre, pas sur un toit en cours de liteaunage.
-- Seule la Pommard Sablé Bourgogne a une photo de texture pour l'instant.
+- 11 coloris préparés (Pommard et Eminence). URL de chaque photo fabricant dans `SOURCES_TEXTURES.md`. Les autres modèles n'ont pas encore de photo.
 
 Les photos de chantiers et les visuels fabricants ne sont pas versionnés (données clients, droits d'image).

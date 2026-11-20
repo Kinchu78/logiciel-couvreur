@@ -1,6 +1,6 @@
 {
  "photo": "photos/pavillon.jpeg",
- "tuile": "tuiles/pommard_sable_bourgogne.json",
+ "tuile": "tuiles/1PO_Pommard_Sable_Bourgogne.json",
  "sortie": "sorties/pavillon_pommard.jpg",
  "pan": {
   "largeur_m": 12.0,

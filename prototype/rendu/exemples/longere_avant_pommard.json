@@ -1,6 +1,6 @@
 {
  "photo": "photos/longere_avant.png",
- "tuile": "tuiles/pommard_sable_bourgogne.json",
+ "tuile": "tuiles/1PO_Pommard_Sable_Bourgogne.json",
  "sortie": "sorties/longere_avant_pommard.jpg",
  "pan": {
   "largeur_m": 65,

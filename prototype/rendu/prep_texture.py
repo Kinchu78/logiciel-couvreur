@@ -7,12 +7,15 @@ def prep(src, out_npz, crop_frac=0.7, dbg=None):
     im = cv2.imread(src); h, w = im.shape[:2]
     g = cv2.cvtColor(im, cv2.COLOR_BGR2GRAY).astype(np.float32)
     s = cv2.resize(g, None, fx=0.25, fy=0.25, interpolation=cv2.INTER_AREA)
-    gx = cv2.Sobel(s, cv2.CV_32F, 1, 0, ksize=5); gy = cv2.Sobel(s, cv2.CV_32F, 0, 1, ksize=5)
-    # orientation dominante des aretes (structure tensor), rangs = aretes les plus fortes
-    jxx, jyy, jxy = (gx*gx).sum(), (gy*gy).sum(), (gx*gy).sum()
-    theta = 0.5*np.degrees(np.arctan2(2*jxy, jxx-jyy))  # direction du gradient
-    ang = theta - 90 if theta > 0 else theta + 90         # direction des rangs
-    ang = -ang if False else ang
+    # angle des rangs : celui qui maximise le contraste du profil vertical moyen
+    best, ang = -1, 0.0
+    sh, sw = s.shape
+    for a in np.arange(-30, 30.1, 0.5):
+        R = cv2.warpAffine(s, cv2.getRotationMatrix2D((sw/2, sh/2), a, 1.0), (sw, sh))
+        c = R[int(sh*0.25):int(sh*0.75), int(sw*0.25):int(sw*0.75)]
+        pr = c.mean(axis=1); pr = pr - cv2.GaussianBlur(pr.reshape(-1,1), (0,0), 15).ravel()
+        v = pr.var()
+        if v > best: best, ang = v, float(a)
     M = cv2.getRotationMatrix2D((w/2, h/2), ang, 1.0)
     rot = cv2.warpAffine(im, M, (w, h), flags=cv2.INTER_CUBIC)
     cw, ch = int(w*crop_frac*0.75), int(h*crop_frac*0.75)
