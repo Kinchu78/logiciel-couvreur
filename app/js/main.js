@@ -214,7 +214,7 @@ function coinsParDefaut(forme, decalage = 0) {
 function nouveauPan() {
   const n = ch.pans.length;
   return {
-    id: nouvelId(), nom: `Pan ${n + 1}`, forme: 'rectangle',
+    id: nouvelId(), nom: `Face ${n + 1}`, forme: 'rectangle',
     coins: photo ? coinsParDefaut('rectangle', n) : null,
     largeurBas: '', largeurHaut: '', rampant: '', deduction: '', faitage: true, exclusions: [],
   };
@@ -404,7 +404,7 @@ function majPanneauPan() {
     const b = document.createElement('button');
     b.className = 'puce' + (i === panActif ? ' active' : '');
     b.style.setProperty('--couleur', COULEURS[i % COULEURS.length]);
-    b.textContent = p.nom || `Pan ${i + 1}`;
+    b.textContent = p.nom || `Face ${i + 1}`;
     b.onclick = () => {
       panActif = i; zoneActive = -1;
       if (!ch.pans[i].coins) { ch.pans[i].coins = coinsParDefaut(ch.pans[i].forme, i); sauver(); }
@@ -427,13 +427,11 @@ function majPanneauPan() {
   $('#pan-largeur-haut').value = fmt(p.largeurHaut);
   $('#pan-rampant').value = fmt(p.rampant);
   $('#pan-nom').value = p.nom || '';
-  $('#pan-faitage').checked = p.faitage !== false;
-  $('#pan-faitage').closest('label').hidden = p.forme === 'triangle';
   $('#champ-largeur-haut').hidden = p.forme !== 'trapeze';
   $('#btn-suppr-zone').hidden = zoneActive < 0;
   $('#aide-pans').innerHTML = p.forme === 'triangle'
-    ? 'Placez <b>1</b> sur la pointe de la croupe, <b>2</b> et <b>3</b> aux coins de l\'égout (droite, gauche). Maintenez le doigt : une loupe aide à viser.'
-    : 'Placez <b>1</b> et <b>2</b> aux coins du faîtage (gauche, droite), <b>3</b> et <b>4</b> aux coins de l\'égout (droite, gauche). Une loupe aide à viser.';
+    ? 'Placez <b>1</b> sur la pointe de la croupe, <b>2</b> et <b>3</b> aux coins du bas, côté gouttière (droite, gauche). Une loupe aide à viser.'
+    : 'Placez <b>1</b> et <b>2</b> aux coins du haut, au faîtage (gauche, droite), <b>3</b> et <b>4</b> aux coins du bas, côté gouttière (droite, gauche). Une loupe aide à viser.';
   dessinerEditeur();
 }
 
@@ -458,10 +456,9 @@ for (const [sel, cle] of [['#pan-largeur', 'largeurBas'], ['#pan-largeur-haut', 
 }
 $('#pan-nom').addEventListener('input', (e) => {
   ch.pans[panActif].nom = e.target.value; sauver();
-  const puce = $$('#puces-pans .puce')[panActif]; if (puce) puce.textContent = e.target.value || `Pan ${panActif + 1}`;
+  const puce = $$('#puces-pans .puce')[panActif]; if (puce) puce.textContent = e.target.value || `Face ${panActif + 1}`;
   dessinerEditeur();
 });
-$('#pan-faitage').addEventListener('change', (e) => { ch.pans[panActif].faitage = e.target.checked; calques = null; sauver(); });
 $('#btn-zone').addEventListener('click', () => {
   const p = ch.pans[panActif];
   const [cx, cy] = centre(p.coins);
@@ -469,7 +466,7 @@ $('#btn-zone').addEventListener('click', () => {
   p.exclusions = p.exclusions || [];
   p.exclusions.push([[cx - t, cy - t], [cx + t, cy - t], [cx + t, cy + t], [cx - t, cy + t]]);
   zoneActive = p.exclusions.length - 1; calques = null; sauver(); majPanneauPan();
-  toast('Déplacez les 4 coins blancs autour de la lucarne ou de la cheminée.');
+  toast('Placez les 4 coins blancs autour de la lucarne, de la cheminée ou du Velux : cette partie ne sera pas recouverte.');
 });
 $('#btn-suppr-zone').addEventListener('click', () => {
   const p = ch.pans[panActif];
@@ -740,13 +737,13 @@ function construirePansMetre() {
       <div class="ligne-titre"><b></b>
         <select data-k="forme"><option value="rectangle">Rectangle</option><option value="trapeze">Trapèze</option><option value="triangle">Croupe</option></select></div>
       <div class="grille-3">
-        <label class="champ">Égout (m)<input data-k="largeurBas" type="text" inputmode="decimal"></label>
-        <label class="champ" ${p.forme === 'trapeze' ? '' : 'hidden'}>Faîtage (m)<input data-k="largeurHaut" type="text" inputmode="decimal"></label>
-        <label class="champ">Hauteur (m)<input data-k="rampant" type="text" inputmode="decimal"></label>
+        <label class="champ">Largeur (m)<input data-k="largeurBas" type="text" inputmode="decimal"></label>
+        <label class="champ" ${p.forme === 'trapeze' ? '' : 'hidden'}>Largeur en haut (m)<input data-k="largeurHaut" type="text" inputmode="decimal"></label>
+        <label class="champ">Rampant (m)<input data-k="rampant" type="text" inputmode="decimal"></label>
         <label class="champ">À déduire (m²)<input data-k="deduction" type="text" inputmode="decimal"></label>
       </div>
       <div class="resume"></div>`;
-    $('b', d).textContent = p.nom || `Pan ${i + 1}`;
+    $('b', d).textContent = p.nom || `Face ${i + 1}`;
     $('[data-k=forme]', d).value = p.forme;
     $$('input', d).forEach((inp) => {
       inp.value = fmt(p[inp.dataset.k]);
@@ -781,8 +778,8 @@ function majResultat() {
     const p = ch.pans[i];
     const pp = { ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant), deduction: num(p.deduction) };
     $('.resume', d).textContent = panValide(pp)
-      ? (() => { const r = calculPan(pp, t, reglages); return `${fmt(r.surface)} m² · ${r.rangs} rangées · ${r.tuilesBrut} tuiles · ${fmt(r.liteauxMl)} ml de liteaux`; })()
-      : 'Saisissez la largeur à l\'égout et le rampant.';
+      ? (() => { const r = calculPan(pp, t, reglages); return `${fmt(r.surface)} m² · ${r.rangs} rangées · ${r.tuilesBrut} tuiles · ${fmt(r.liteauxMl)} m de liteaux`; })()
+      : 'Saisissez la largeur et le rampant.';
   });
   const zone = $('#m-resultat');
   if (!(t.pureau > 0) || !(t.largeurUtile > 0)) { zone.innerHTML = '<p class="alerte">Pureau ou largeur utile manquant.</p>'; return; }

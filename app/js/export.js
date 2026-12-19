@@ -117,7 +117,7 @@ export async function pdfChantier({ chantier, tuileLibelle, resultat, avant, apr
   const xp = [M, 70, 100, 125, 150];
   ligne(['Pan', 'Surface', 'Rangées', 'Tuiles', 'Liteaux'], xp, true);
   for (const p of resultat.pans) {
-    ligne([p.nom, `${nombreFr(p.surface)} m²`, p.rangs, p.tuilesBrut, `${nombreFr(p.liteauxMl)} ml`], xp);
+    ligne([p.nom, `${nombreFr(p.surface)} m²`, p.rangs, p.tuilesBrut, `${nombreFr(p.liteauxMl)} m`], xp);
   }
   ligne(['Total', `${nombreFr(resultat.surface)} m²`, resultat.rangs, resultat.tuilesBrut, ''], xp, true);
   y += 4;
