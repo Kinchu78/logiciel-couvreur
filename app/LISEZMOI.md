@@ -33,3 +33,15 @@ cd app && python3 -m http.server 8080
 ## Détection automatique du toit
 
 `js/detection.js` et `js/detection-worker.js` : le modèle SlimSAM (`modele/slimsam/`, licence Apache 2.0, Xenova/slimsam-77-uniform sur Hugging Face) tourne sur le téléphone avec onnxruntime-web (`vendor/ort/`, licence MIT). À l'ouverture d'une photo, l'appli essaie plusieurs points dans le haut de l'image et garde le contour qui ressemble le plus à une face de toit (pas le ciel, pas la maison entière). Le couvreur peut toucher une autre face, changer de contour ou enlever une lucarne d'un toucher. Les 4 coins sont tirés du contour (enveloppe convexe réduite à 4 points).
+
+## Grand catalogue de tuiles
+
+- `js/catalogue-wb.js` est généré : 25 modèles Terreal, Koramic et Aléonard (107 coloris), repris des fiches
+  produits de wienerberger.fr (secteur Yvelines / Val-d'Oise, plus Losangée et Tradi 12). Largeur utile,
+  pureau mini/maxi et tuiles au m² viennent de la fiche ; les pièces au mètre des accessoires sont des valeurs
+  courantes, modifiables dans le Métré.
+- `js/catalog.js` garde les modèles écrits à la main (Pommard, Eminence, Alegra…) et ajoute le reste.
+- Textures : motif de rangs extrait de la photo « toiture » de chaque coloris. Quand la photo ne s'y prête pas,
+  l'aperçu est fait avec le motif d'un coloris voisin (ou d'une tuile proche) recoloré : marqué ≈ dans l'appli.
+- Pose : `mode` dans le .json de texture (`plate` = rangs décalés, `droit` = joints alignés, `croise` = demi-tuile).
+- Scripts de construction : `outils/catalogue/` (récupération, extraction des motifs, génération).

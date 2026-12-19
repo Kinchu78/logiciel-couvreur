@@ -4,6 +4,8 @@
 // largeurUtile : pureau latéral en cm
 // accessoires : nombre de pièces au mètre linéaire (fiche produit)
 
+import { MODELES_WB } from './catalogue-wb.js';
+
 // Section des liteaux selon le type de tuile (règle du couvreur)
 export const SECTION_LITEAU = { plate: '20 × 40', emboitement: '27 × 40', beton: '40 × 40' };
 
@@ -49,16 +51,6 @@ export const MODELES = [
     coloris: [],
   },
   {
-    id: '1MO', nom: 'Montchanin losangée', marque: 'Terreal', famille: 'emboitement',
-    description: 'Tuile losangée, 12,5 à 14,5 au m²',
-    pureauOptions: [], pureau: 34, pureauMin: 32, pureauMax: 36,
-    largeurUtile: 21.5, parM2: null, masse: 3,
-    accessoires: { faitiere: 2.5, aretier: 2.5, rive: 3, egout: 0, noue: 0 },
-    aVerifier: 'Accessoires : valeurs courantes, pas de fiche produit',
-    source: 'Fiche technique 1MO (Terreal)',
-    coloris: [],
-  },
-  {
     id: '1TCU', nom: 'Tuile à Côte Universelle', marque: 'Terreal', famille: 'emboitement',
     description: 'Grand moule traditionnel, 12 au m²',
     pureauOptions: [], pureau: 37, pureauMin: 32, pureauMax: 37,
@@ -87,6 +79,18 @@ export const MODELES = [
     coloris: [],
   },
 ];
+
+// Grand catalogue (fiches wienerberger.fr) : complète les modèles écrits à la main
+// (Pommard, Eminence, Alegra gardent leurs valeurs de pureau détaillées, avec les coloris en plus)
+for (const w of MODELES_WB) {
+  const m = MODELES.find((x) => x.id === w.id);
+  if (!m) { MODELES.push(w); continue; }
+  for (const c of w.coloris) if (!m.coloris.some((x) => x.id === c.id)) m.coloris.push(c);
+  m.lien = w.lien; m.secteur = w.secteur; m.pente = w.pente;
+}
+
+// Les plus posées par le couvreur (affichées en premier)
+export const SOUVENT_POSEES = ['WB_LOSANGEE', 'WB_TRADI_12', '1MO', '1PO', '1EM'];
 
 for (const m of MODELES) m.liteauSection = SECTION_LITEAU[m.famille];
 
