@@ -1,0 +1,16 @@
+{
+  "name": "AvanToit",
+  "short_name": "AvanToit",
+  "description": "Photo avant/après du toit et calcul des matériaux de couverture",
+  "lang": "fr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f6f3f0",
+  "theme_color": "#B4432B",
+  "icons": [
+    { "src": "img/icone-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "img/icone-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "img/avantoit_icone_couleur.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}

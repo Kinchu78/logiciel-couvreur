@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#B4432B">
+<title>AvanToit</title>
+<link rel="icon" href="img/avantoit_icone_couleur.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="img/icone-180.png">
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="AvanToit">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+
+<!-- Accueil : liste des chantiers -->
+<section id="vue-accueil" class="vue">
+  <header class="entete-accueil">
+    <img src="img/logo-entete.svg" alt="AvanToit" class="logo">
+  </header>
+  <main class="contenu">
+    <button id="btn-nouveau" class="btn btn-principal btn-large">+ Nouveau chantier</button>
+    <h2 class="titre-liste">Mes chantiers</h2>
+    <ul id="liste-chantiers" class="liste-chantiers"></ul>
+    <p id="aucun-chantier" class="vide">Aucun chantier pour l'instant. Commencez par une photo du toit.</p>
+    <p class="mention">Tout reste sur ce téléphone : rien n'est envoyé sur internet.</p>
+  </main>
+</section>
+
+<!-- Chantier : 5 étapes -->
+<section id="vue-chantier" class="vue" hidden>
+  <header class="entete">
+    <button id="btn-retour" class="btn-icone" aria-label="Retour aux chantiers">‹</button>
+    <h1 id="titre-chantier">Chantier</h1>
+    <span id="etat-sauvegarde" class="etat-sauvegarde"></span>
+  </header>
+  <nav class="etapes" id="etapes">
+    <button data-etape="photo">1. Photo</button>
+    <button data-etape="pans">2. Pans</button>
+    <button data-etape="tuile">3. Tuile</button>
+    <button data-etape="metre">4. Métré</button>
+    <button data-etape="export">5. Export</button>
+  </nav>
+
+  <!-- Étape 1 : photo -->
+  <div class="etape contenu" data-etape="photo">
+    <label class="champ">Nom du chantier
+      <input id="ch-nom" type="text" placeholder="Ex. : Maison Dupont">
+    </label>
+    <label class="champ">Client
+      <input id="ch-client" type="text" placeholder="Nom du client">
+    </label>
+    <label class="champ">Adresse
+      <input id="ch-adresse" type="text" placeholder="Adresse du chantier">
+    </label>
+    <label class="btn btn-principal btn-large btn-fichier">
+      📷 Prendre ou choisir la photo du toit
+      <input id="ch-photo" type="file" accept="image/*">
+    </label>
+    <p class="aide">Conseil : prenez le toit en entier, de face, sans trop de contre-jour.</p>
+    <img id="apercu-photo" class="apercu" alt="" hidden>
+    <button class="btn btn-principal suivant" data-vers="pans" hidden id="btn-vers-pans">Placer les pans →</button>
+  </div>
+
+  <!-- Étape 2 : pans -->
+  <div class="etape" data-etape="pans">
+    <div class="zone-editeur" id="zone-editeur">
+      <canvas id="editeur"></canvas>
+      <canvas id="loupe" class="loupe" width="240" height="240" hidden></canvas>
+    </div>
+    <div class="contenu">
+      <div class="puces" id="puces-pans"></div>
+      <p class="aide" id="aide-pans"></p>
+      <div id="reglages-pan">
+        <div class="segment" id="forme-pan">
+          <button data-forme="rectangle">Rectangle</button>
+          <button data-forme="trapeze">Trapèze</button>
+          <button data-forme="triangle">Croupe</button>
+        </div>
+        <div class="grille-2">
+          <label class="champ">Largeur à l'égout (m)
+            <input id="pan-largeur" type="text" inputmode="decimal" step="0.01" min="0">
+          </label>
+          <label class="champ" id="champ-largeur-haut">Largeur au faîtage (m)
+            <input id="pan-largeur-haut" type="text" inputmode="decimal" step="0.01" min="0">
+          </label>
+          <label class="champ">Rampant (m)
+            <input id="pan-rampant" type="text" inputmode="decimal" step="0.01" min="0">
+          </label>
+          <label class="champ">Nom du pan
+            <input id="pan-nom" type="text">
+          </label>
+        </div>
+        <label class="case"><input type="checkbox" id="pan-faitage" checked> Dessiner le faîtage en haut du pan</label>
+        <div class="rangee-boutons">
+          <button class="btn" id="btn-zone">+ Zone à garder (lucarne, cheminée…)</button>
+          <button class="btn btn-danger" id="btn-suppr-zone" hidden>Supprimer la zone</button>
+          <button class="btn btn-danger" id="btn-suppr-pan">Supprimer ce pan</button>
+        </div>
+      </div>
+      <button class="btn btn-principal suivant" data-vers="tuile">Choisir la tuile →</button>
+    </div>
+  </div>
+
+  <!-- Étape 3 : tuile et rendu -->
+  <div class="etape" data-etape="tuile">
+    <div class="comparateur" id="comparateur">
+      <canvas id="rendu-apres"></canvas>
+      <div class="avant-clip" id="avant-clip"><canvas id="rendu-avant"></canvas></div>
+      <div class="separateur" id="separateur"><span>◀ ▶</span></div>
+      <span class="etiquette gauche">Avant</span><span class="etiquette droite">Après</span>
+      <div class="attente" id="attente" hidden><div class="roue"></div><span>Pose des tuiles…</span></div>
+    </div>
+    <div class="contenu">
+      <p class="aide" id="aide-rendu"></p>
+      <div id="catalogue"></div>
+      <details class="reglages-rendu">
+        <summary>Ajuster le rendu</summary>
+        <label class="curseur">Luminosité <input type="range" id="r-expo" min="50" max="150" value="100"><output></output></label>
+        <label class="curseur">Couleur <input type="range" id="r-sat" min="40" max="130" value="90"><output></output></label>
+        <label class="curseur">Ombres de la photo <input type="range" id="r-lum" min="0" max="150" value="100"><output></output></label>
+        <button class="btn" id="btn-reset-rendu">Réglages par défaut</button>
+      </details>
+      <div class="rangee-boutons">
+        <button class="btn" id="btn-img-apres">Image « après »</button>
+        <button class="btn" id="btn-img-duo">Image avant / après</button>
+      </div>
+      <button class="btn btn-principal suivant" data-vers="metre">Calculer les matériaux →</button>
+    </div>
+  </div>
+
+  <!-- Étape 4 : métré -->
+  <div class="etape contenu" data-etape="metre">
+    <label class="champ">Tuile
+      <select id="m-modele"></select>
+    </label>
+    <div class="grille-2">
+      <label class="champ">Pureau (cm)
+        <input id="m-pureau" type="text" inputmode="decimal" step="0.1" list="liste-pureaux">
+        <datalist id="liste-pureaux"></datalist>
+      </label>
+      <label class="champ">Largeur utile (cm)
+        <input id="m-largeur-utile" type="text" inputmode="decimal" step="0.1">
+      </label>
+    </div>
+    <p class="aide" id="m-info-tuile"></p>
+
+    <h3>Pans</h3>
+    <div id="m-pans"></div>
+    <button class="btn" id="m-ajout-pan">+ Ajouter un pan sans photo</button>
+
+    <h3>Longueurs (ml)</h3>
+    <div class="grille-2">
+      <label class="champ">Faîtage <input data-lin="faitage" type="text" inputmode="decimal" step="0.01" min="0"></label>
+      <label class="champ">Arêtiers <input data-lin="aretiers" type="text" inputmode="decimal" step="0.01" min="0"></label>
+      <label class="champ">Noues <input data-lin="noues" type="text" inputmode="decimal" step="0.01" min="0"></label>
+      <label class="champ">Rives <input data-lin="rives" type="text" inputmode="decimal" step="0.01" min="0"></label>
+      <label class="champ">Égout <input data-lin="egout" type="text" inputmode="decimal" step="0.01" min="0"></label>
+    </div>
+
+    <details class="bloc-details">
+      <summary>Pièces au mètre de cette tuile</summary>
+      <div class="grille-2">
+        <label class="champ">Faîtières / ml <input data-acc="faitiere" type="text" inputmode="decimal" step="0.1" min="0"></label>
+        <label class="champ">Arêtiers / ml <input data-acc="aretier" type="text" inputmode="decimal" step="0.1" min="0"></label>
+        <label class="champ">Rives / ml <input data-acc="rive" type="text" inputmode="decimal" step="0.1" min="0"></label>
+        <label class="champ">Égout / ml <input data-acc="egout" type="text" inputmode="decimal" step="0.1" min="0"></label>
+        <label class="champ">Noue / ml <input data-acc="noue" type="text" inputmode="decimal" step="0.1" min="0"></label>
+      </div>
+      <button class="btn" id="btn-reset-tuile">Revenir aux valeurs de la fiche</button>
+    </details>
+
+    <details class="bloc-details">
+      <summary>Règles de calcul</summary>
+      <div class="grille-2">
+        <label class="champ">Pertes tuiles (%) <input data-reg="pertesTuiles" type="text" inputmode="decimal" min="0"></label>
+        <label class="champ">Pertes avec noues/arêtiers (%) <input data-reg="pertesTuilesComplexe" type="text" inputmode="decimal" min="0"></label>
+        <label class="champ">Chutes de bois (%) <input data-reg="pertesLiteaux" type="text" inputmode="decimal" min="0"></label>
+        <label class="champ">Longueur des liteaux (m) <input data-reg="liteauLongueur" type="text" inputmode="decimal" step="0.1" min="0"></label>
+        <label class="champ">Section liteaux (mm) <input data-reg="liteauSection" type="text"></label>
+        <label class="champ">Entraxe chevrons (m) <input data-reg="entraxeChevrons" type="text" inputmode="decimal" step="0.01" min="0"></label>
+      </div>
+      <label class="case"><input type="checkbox" data-reg="contreLiteaux"> Contre-liteaux</label>
+      <label class="champ">Section contre-liteaux (mm) <input data-reg="contreLiteauSection" type="text"></label>
+      <label class="case"><input type="checkbox" data-reg="ecran"> Écran de sous-toiture</label>
+      <div class="grille-2">
+        <label class="champ">Recouvrement écran (%) <input data-reg="ecranRecouvrement" type="text" inputmode="decimal" min="0"></label>
+        <label class="champ">m² par rouleau <input data-reg="ecranRouleau" type="text" inputmode="decimal" min="1"></label>
+      </div>
+      <label class="case"><input type="checkbox" data-reg="chevrons"> Chevrons (charpente neuve)</label>
+      <div class="grille-2">
+        <label class="champ">Section chevrons (mm) <input data-reg="chevronSection" type="text"></label>
+        <label class="champ">Débord de toit (m) <input data-reg="debord" type="text" inputmode="decimal" step="0.05" min="0"></label>
+      </div>
+      <p class="aide">Ces règles sont gardées sur ce téléphone pour tous les chantiers.</p>
+    </details>
+
+    <h3>Résultat</h3>
+    <div id="m-resultat"></div>
+    <button class="btn btn-principal suivant" data-vers="export">Exporter la liste →</button>
+  </div>
+
+  <!-- Étape 5 : export -->
+  <div class="etape contenu" data-etape="export">
+    <p>La liste des matériaux, avec la photo avant/après, prête à envoyer au client ou à recopier dans le devis.</p>
+    <button class="btn btn-principal btn-large" id="btn-pdf">📄 PDF (client et devis)</button>
+    <button class="btn btn-large" id="btn-csv">📊 Tableur CSV</button>
+    <button class="btn btn-large" id="btn-copier">📋 Copier la liste</button>
+    <p class="aide">Pour Invoice Simple : ouvrez le CSV ou collez la liste copiée, puis reprenez chaque ligne comme article du devis avec vos prix.</p>
+    <pre id="apercu-liste" class="apercu-liste"></pre>
+  </div>
+</section>
+
+<div id="toast" class="toast" hidden></div>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>
