@@ -151,3 +151,10 @@ h3 { font-size: 1.05rem; margin: 1.4rem 0 .6rem; }
 
 .etat-detection { background: #fff4e5; border: 1px solid #f3c98b; border-radius: 10px; padding: 10px; font-size: .9rem; margin: 0 0 10px; }
 .etat-detection.ok { background: #eaf6ee; border-color: #9fd3b0; }
+
+/* Toit en 3D */
+.vue3d { position: relative; height: 280px; border-radius: 10px; overflow: hidden; background: #dfe9f2; margin: 6px 0; touch-action: none; }
+.vue3d canvas { display: block; width: 100%; height: 100%; }
+.vue3d .aide-3d { position: absolute; left: 8px; bottom: 6px; font-size: .72rem; color: #445; background: rgba(255,255,255,.7); padding: 2px 6px; border-radius: 6px; pointer-events: none; }
+.ligne-boutons { display: flex; gap: 8px; flex-wrap: wrap; }
+.ligne-boutons .btn { flex: 1 1 auto; }

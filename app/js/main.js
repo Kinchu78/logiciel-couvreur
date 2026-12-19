@@ -1,4 +1,5 @@
 import { MODELES, modele, colorisParId, REGLAGES_DEFAUT, SOUVENT_POSEES } from './catalog.js';
+import { TYPES_TOIT, deduireToit, geometrieToit, penteMini, Vue3D } from './toit3d.js';
 import { calculChantier, calculPan, panValide } from './calc.js';
 import { pointDansPolygone } from './geom.js';
 import { preparerRendu, composer } from './render.js';
@@ -1051,12 +1052,80 @@ $('#m-ajout-pan').addEventListener('click', () => {
   ch.pans.push(p); sauver(); construirePansMetre(); majResultat();
 });
 
+// ---------- toit en 3D ----------
+let vue3d = null, minuterie3D = null;
+const pansNum = () => ch.pans.map((p) => ({ ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant) }));
+const toitCourant = () => ch.toit || deduireToit(pansNum());
+$('#t-type').innerHTML = Object.entries(TYPES_TOIT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+
+function remplirToit() {
+  const t = toitCourant();
+  $('#t-type').value = t.type;
+  for (const k of ['longueur', 'largeur', 'rampant']) if (document.activeElement !== $(`#t-${k}`)) $(`#t-${k}`).value = fmt(t[k]);
+  $('#t-largeur-lib').textContent = t.type === 'appentis' ? 'Largeur (avancée du toit) (m)' : t.type === '4pans' ? 'Largeur côté croupe (m)' : 'Largeur du pignon (m)';
+}
+function changerToit(k, v) {
+  ch.toit = { ...toitCourant(), [k]: v, supposition: false };
+  sauver(); majToit3D();
+}
+$('#t-type').addEventListener('change', (e) => changerToit('type', e.target.value));
+for (const k of ['longueur', 'largeur', 'rampant']) $(`#t-${k}`).addEventListener('input', (e) => changerToit(k, num(e.target.value) || ''));
+$('#t-depuis-faces').addEventListener('click', () => { ch.toit = null; sauver(); majToit3D(); toast('Toit repris des faces saisies.'); });
+$('#t-vers-metre').addEventListener('click', () => {
+  const g = geometrieToit(toitCourant());
+  if (g.erreur) return toast(g.erreur);
+  ch.lineaires = { ...(ch.lineaires || {}), ...g.lineaires };
+  $$('[data-lin]').forEach((i) => (i.value = fmt(ch.lineaires?.[i.dataset.lin] ?? '')));
+  sauver(); majResultat();
+  $('[data-lin=faitage]').scrollIntoView({ behavior: 'smooth', block: 'center' });
+  toast('Longueurs reprises du toit 3D (les noues restent à saisir).');
+});
+
+async function textureToit() {
+  const c = colorisParId(ch.colorisId);
+  if (!c) return null;
+  try {
+    const t = tuileCourante();
+    const j = await (await fetch(`textures/${c.coloris.id}.json`)).json();
+    const hRang = j.rows.reduce((a, r) => a + (r.y1 - r.y0), 0) / j.rows.length;
+    return { url: `textures/${c.coloris.id}.jpg`, largeurM: (j.w / j.tileW) * t.largeurUtile / 100, hauteurM: (j.h / hRang) * t.pureau / 100 };
+  } catch { return null; }
+}
+
+function majToit3D() {
+  if (etape !== 'metre') return;
+  remplirToit();
+  clearTimeout(minuterie3D);
+  minuterie3D = setTimeout(async () => {
+    const toit = toitCourant();
+    const g = geometrieToit(toit);
+    const info = $('#t-info');
+    if (g.erreur) { info.innerHTML = `<span class="alerte">${g.erreur}</span>`; }
+    else {
+      const l = g.lineaires, mini = penteMini(tuileCourante());
+      let txt = `Pente ${g.pente}° · faîtage à ${fmt(g.h)} m au-dessus de l'égout · surface ≈ ${fmt(g.surface)} m².<br>`
+        + `Faîtage ${fmt(l.faitage)} m${l.aretiers ? ` · arêtiers ${fmt(l.aretiers)} m` : ''}${l.rivesG ? ` · rives ${fmt(l.rivesG)} m à gauche et ${fmt(l.rivesD)} m à droite` : ''} · égout ${fmt(l.egout)} m.`;
+      if (mini && g.pente < mini) txt += `<br><b>⚠ Pente sous le minimum de la fiche (${mini}°) : vérifier la tuile ou la pose.</b>`;
+      if (toit.supposition) txt += `<br>Largeur pas encore mesurée : pente de 40° supposée. Saisissez la vraie largeur pour avoir la bonne pente.`;
+      info.innerHTML = txt;
+    }
+    try {
+      vue3d ||= new Vue3D($('#vue3d'));
+      await vue3d.afficher(g, await textureToit());
+    } catch (e) {
+      console.error(e);
+      $('#vue3d').innerHTML = '<p class="aide" style="padding:12px">Vue 3D indisponible sur ce téléphone.</p>';
+    }
+  }, 250);
+}
+
 function resultatCourant() {
   const pans = ch.pans.map((p) => ({ ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant), deduction: num(p.deduction) }));
   return calculChantier(pans, tuileCourante(), ch.lineaires || {}, reglages, ch.options || {});
 }
 
 function majResultat() {
+  majToit3D();
   const t = tuileCourante();
   // résumé par pan
   $$('#m-pans .carte-pan').forEach((d, i) => {
