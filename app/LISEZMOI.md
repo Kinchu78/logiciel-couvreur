@@ -45,3 +45,8 @@ cd app && python3 -m http.server 8080
   l'aperçu est fait avec le motif d'un coloris voisin (ou d'une tuile proche) recoloré : marqué ≈ dans l'appli.
 - Pose : `mode` dans le .json de texture (`plate` = rangs décalés, `droit` = joints alignés, `croise` = demi-tuile).
 - Scripts de construction : `outils/catalogue/` (récupération, extraction des motifs, génération).
+
+## Toit en 3D
+
+- `js/toit3d.js` : type de toit (2 pans, 4 pans à croupes, appentis) déduit des faces, modifiable dans le Métré ; pente, hauteur, longueurs (faîtage, arêtiers, rives, égout) et vue 3D avec la tuile choisie.
+- three.js (licence MIT) réduit aux pièces utiles dans `vendor/three/three.min.js`, chargé seulement à l’ouverture du Métré.

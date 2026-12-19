@@ -158,6 +158,20 @@
     <div id="m-pans"></div>
     <button class="btn" id="m-ajout-pan">+ Ajouter un pan sans photo</button>
 
+    <h3>Toit en 3D</h3>
+    <div class="grille-2">
+      <label class="champ">Type de toit <select id="t-type"></select></label>
+      <label class="champ">Longueur à l'égout (m) <input id="t-longueur" type="text" inputmode="decimal"></label>
+      <label class="champ"><span id="t-largeur-lib">Largeur du pignon (m)</span> <input id="t-largeur" type="text" inputmode="decimal"></label>
+      <label class="champ">Rampant (m) <input id="t-rampant" type="text" inputmode="decimal"></label>
+    </div>
+    <div id="vue3d" class="vue3d"><span class="aide-3d">Tournez avec un doigt, zoomez avec deux</span></div>
+    <p class="aide" id="t-info"></p>
+    <div class="ligne-boutons">
+      <button class="btn" id="t-depuis-faces">↺ Reprendre les faces</button>
+      <button class="btn" id="t-vers-metre">Mettre ces longueurs dans le métré ↓</button>
+    </div>
+
     <h3>Longueurs (m)</h3>
     <div class="grille-2">
       <label class="champ">Faîtage <input data-lin="faitage" type="text" inputmode="decimal" step="0.01" min="0"></label>
