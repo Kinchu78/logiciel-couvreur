@@ -1,0 +1,830 @@
+import { MODELES, modele, colorisParId, REGLAGES_DEFAUT } from './catalog.js';
+import { calculChantier, calculPan, panValide } from './calc.js';
+import { pointDansPolygone } from './geom.js';
+import { preparerRendu, composer } from './render.js';
+import * as store from './store.js';
+import { csvListe, texteListe, pdfChantier, partagerFichier } from './export.js';
+
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const num = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+const fmt = (n) => (n === '' || n == null || Number.isNaN(n) ? '' : String(n).replace('.', ','));
+const COULEURS = ['#f2a33a', '#3aa7f2', '#7ad14b', '#e65bd0', '#f25b5b', '#5be6d0', '#c9b458'];
+const PHOTO_MAX = 1600;
+
+let ch = null; // chantier ouvert
+let photo = null; // canvas de la photo (réduite)
+let etape = 'photo';
+let panActif = 0;
+let zoneActive = -1;
+let reglages = store.lireReglages(REGLAGES_DEFAUT);
+let tuilesPerso = store.lireTuilesPerso();
+
+// ---------- outils ----------
+function toast(msg, ms = 2600) {
+  const t = $('#toast');
+  t.textContent = msg; t.hidden = false;
+  clearTimeout(toast.t);
+  toast.t = setTimeout(() => (t.hidden = true), ms);
+}
+const nouvelId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
+
+let minuterie = null;
+function sauver() {
+  if (!ch) return;
+  $('#etat-sauvegarde').textContent = '…';
+  clearTimeout(minuterie);
+  minuterie = setTimeout(async () => {
+    try {
+      await store.enregistrerChantier(ch);
+      $('#etat-sauvegarde').textContent = 'Enregistré';
+    } catch (e) {
+      console.error(e);
+      $('#etat-sauvegarde').textContent = 'Non enregistré';
+    }
+  }, 400);
+}
+
+function tuileCourante() {
+  const m = modele(ch?.modeleId);
+  const perso = tuilesPerso[m.id] || {};
+  const c = colorisParId(ch?.colorisId);
+  return {
+    ...m,
+    coloris: c && c.modele.id === m.id ? c.coloris.nom : '',
+    pureau: num(ch?.pureau) || m.pureau,
+    largeurUtile: num(perso.largeurUtile) || m.largeurUtile,
+    accessoires: { ...m.accessoires, ...(perso.accessoires || {}) },
+  };
+}
+
+// ---------- accueil ----------
+async function afficherAccueil() {
+  ch = null; photo = null; calques = null;
+  $('#vue-chantier').hidden = true;
+  $('#vue-accueil').hidden = false;
+  history.replaceState(null, '', location.pathname);
+  const liste = await store.listerChantiers();
+  const ul = $('#liste-chantiers');
+  ul.innerHTML = '';
+  $('#aucun-chantier').hidden = liste.length > 0;
+  for (const c of liste) {
+    const li = document.createElement('li');
+    li.innerHTML = `${c.vignette ? `<img src="${c.vignette}" alt="">` : '<span class="sans-photo"></span>'}
+      <div class="infos"><b></b><span></span></div><button class="suppr" aria-label="Supprimer">🗑</button>`;
+    $('b', li).textContent = c.nom || 'Chantier sans nom';
+    $('span', li).textContent = [c.client, new Date(c.modifie || c.cree).toLocaleDateString('fr-FR')].filter(Boolean).join(' · ');
+    li.addEventListener('click', (e) => {
+      if (e.target.closest('.suppr')) return;
+      ouvrirChantier(c.id);
+    });
+    $('.suppr', li).addEventListener('click', async () => {
+      if (!confirm(`Supprimer le chantier « ${c.nom || 'sans nom'} » ?`)) return;
+      await store.supprimerChantier(c.id);
+      afficherAccueil();
+    });
+    ul.appendChild(li);
+  }
+}
+
+$('#btn-nouveau').addEventListener('click', async () => {
+  const c = {
+    id: nouvelId(), cree: Date.now(), nom: '', client: '', adresse: '',
+    photo: null, vignette: null, pans: [],
+    modeleId: MODELES[0].id, colorisId: null, pureau: MODELES[0].pureau,
+    lineaires: {}, rendu: { exposition: 1, saturation: 0.9, lumiere: 1 },
+  };
+  await store.enregistrerChantier(c);
+  ouvrirChantier(c.id);
+});
+
+async function ouvrirChantier(id) {
+  ch = await store.lireChantier(id);
+  if (!ch) return afficherAccueil();
+  photo = null; calques = null; panActif = 0; zoneActive = -1;
+  if (ch.photo) photo = await canvasDepuisBlob(ch.photo);
+  $('#vue-accueil').hidden = true;
+  $('#vue-chantier').hidden = false;
+  $('#ch-nom').value = ch.nom || '';
+  $('#ch-client').value = ch.client || '';
+  $('#ch-adresse').value = ch.adresse || '';
+  majTitre();
+  majApercuPhoto();
+  history.replaceState(null, '', `#${ch.id}`);
+  allerA(photo ? (ch.colorisId ? 'tuile' : 'pans') : 'photo');
+}
+
+$('#btn-retour').addEventListener('click', async () => {
+  clearTimeout(minuterie);
+  if (ch) await store.enregistrerChantier(ch);
+  afficherAccueil();
+});
+
+function majTitre() {
+  $('#titre-chantier').textContent = ch.nom || 'Nouveau chantier';
+}
+
+// ---------- étapes ----------
+function allerA(e) {
+  etape = e;
+  $$('#etapes button').forEach((b) => {
+    b.classList.toggle('actif', b.dataset.etape === e);
+    b.disabled = !photo && (b.dataset.etape === 'pans' || b.dataset.etape === 'tuile');
+  });
+  $$('.etape').forEach((d) => (d.hidden = d.dataset.etape !== e));
+  window.scrollTo(0, 0);
+  if (e === 'pans') ouvrirPans();
+  if (e === 'tuile') ouvrirTuile();
+  if (e === 'metre') ouvrirMetre();
+  if (e === 'export') ouvrirExport();
+}
+$$('#etapes button').forEach((b) => b.addEventListener('click', () => allerA(b.dataset.etape)));
+$$('.suivant').forEach((b) => b.addEventListener('click', () => allerA(b.dataset.vers)));
+
+// ---------- étape 1 : photo ----------
+for (const [sel, cle] of [['#ch-nom', 'nom'], ['#ch-client', 'client'], ['#ch-adresse', 'adresse']]) {
+  $(sel).addEventListener('input', (e) => { ch[cle] = e.target.value; majTitre(); sauver(); });
+}
+
+async function canvasDepuisBlob(blob) {
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const s = Math.min(1, PHOTO_MAX / Math.max(img.naturalWidth, img.naturalHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.naturalWidth * s);
+    c.height = Math.round(img.naturalHeight * s);
+    const cx = c.getContext('2d', { willReadFrequently: true });
+    cx.imageSmoothingQuality = 'high';
+    cx.drawImage(img, 0, 0, c.width, c.height);
+    return c;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+const versBlob = (canvas, q = 0.9) => new Promise((r) => canvas.toBlob(r, 'image/jpeg', q));
+
+$('#ch-photo').addEventListener('change', async (e) => {
+  const f = e.target.files?.[0];
+  e.target.value = '';
+  if (!f) return;
+  try {
+    const c = await canvasDepuisBlob(f);
+    if (ch.pans.length && photo && !confirm('Remplacer la photo ? Les pans placés seront à replacer.')) return;
+    photo = c;
+    ch.photo = await versBlob(c);
+    const v = document.createElement('canvas');
+    v.width = 160; v.height = Math.round(160 * c.height / c.width);
+    v.getContext('2d').drawImage(c, 0, 0, v.width, v.height);
+    ch.vignette = v.toDataURL('image/jpeg', 0.7);
+    for (const p of ch.pans) { p.coins = null; p.exclusions = []; }
+    calques = null;
+    sauver();
+    majApercuPhoto();
+    allerA('pans');
+  } catch (err) {
+    console.error(err);
+    toast("Impossible de lire cette photo. Essayez une photo JPEG.");
+  }
+});
+
+function majApercuPhoto() {
+  const img = $('#apercu-photo');
+  if (photo) { img.src = photo.toDataURL('image/jpeg', 0.8); img.hidden = false; }
+  else img.hidden = true;
+  $('#btn-vers-pans').hidden = !photo;
+  $$('#etapes button').forEach((b) => (b.disabled = !photo && (b.dataset.etape === 'pans' || b.dataset.etape === 'tuile')));
+}
+
+// ---------- étape 2 : pans ----------
+const editeur = $('#editeur');
+const loupe = $('#loupe');
+let echelle = 1; // px écran (CSS) par px photo
+
+function coinsParDefaut(forme, decalage = 0) {
+  const W = photo.width, H = photo.height, d = decalage * 0.04;
+  if (forme === 'triangle') return [[W * (0.5 + d), H * (0.3 + d)], [W * (0.72 + d), H * (0.62 + d)], [W * (0.28 + d), H * (0.62 + d)]];
+  return [[W * (0.3 + d), H * (0.3 + d)], [W * (0.7 + d), H * (0.3 + d)], [W * (0.75 + d), H * (0.62 + d)], [W * (0.25 + d), H * (0.62 + d)]];
+}
+
+function nouveauPan() {
+  const n = ch.pans.length;
+  return {
+    id: nouvelId(), nom: `Pan ${n + 1}`, forme: 'rectangle',
+    coins: photo ? coinsParDefaut('rectangle', n) : null,
+    largeurBas: '', largeurHaut: '', rampant: '', deduction: '', faitage: true, exclusions: [],
+  };
+}
+
+function ouvrirPans() {
+  if (!photo) return allerA('photo');
+  if (!ch.pans.length) { ch.pans.push(nouveauPan()); sauver(); }
+  panActif = Math.min(panActif, ch.pans.length - 1);
+  const p = ch.pans[panActif];
+  if (!p.coins) { p.coins = coinsParDefaut(p.forme, panActif); sauver(); }
+  zoneActive = -1;
+  dimensionnerEditeur();
+  majPanneauPan();
+}
+
+function dimensionnerEditeur() {
+  const zone = $('#zone-editeur');
+  const largeur = zone.clientWidth || window.innerWidth;
+  const hMax = window.innerHeight * 0.62;
+  let w = largeur, h = (largeur * photo.height) / photo.width;
+  if (h > hMax) { h = hMax; w = (h * photo.width) / photo.height; }
+  echelle = w / photo.width;
+  const dpr = window.devicePixelRatio || 1;
+  editeur.style.width = `${w}px`;
+  editeur.style.height = `${h}px`;
+  editeur.style.margin = '0 auto';
+  editeur.width = Math.round(w * dpr);
+  editeur.height = Math.round(h * dpr);
+  dessinerEditeur();
+}
+window.addEventListener('resize', () => { if (etape === 'pans' && photo) dimensionnerEditeur(); });
+
+function tracePoly(ctx, pts) {
+  ctx.beginPath();
+  pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+  ctx.closePath();
+}
+
+function dessinerEditeur() {
+  const ctx = editeur.getContext('2d');
+  const dpr = window.devicePixelRatio || 1;
+  const s = echelle * dpr;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.drawImage(photo, 0, 0, editeur.width, editeur.height);
+  ctx.setTransform(s, 0, 0, s, 0, 0);
+  const lw = 2 / echelle;
+  ch.pans.forEach((p, i) => {
+    if (!p.coins) return;
+    const coul = COULEURS[i % COULEURS.length];
+    tracePoly(ctx, p.coins);
+    ctx.fillStyle = coul + (i === panActif ? '55' : '30');
+    ctx.fill();
+    ctx.lineWidth = lw * (i === panActif ? 1.5 : 1);
+    ctx.strokeStyle = coul;
+    ctx.stroke();
+    for (const [k, ex] of (p.exclusions || []).entries()) {
+      tracePoly(ctx, ex);
+      ctx.fillStyle = 'rgba(0,0,0,0.35)'; ctx.fill();
+      ctx.setLineDash([6 / echelle, 4 / echelle]);
+      ctx.strokeStyle = i === panActif && k === zoneActive ? '#fff' : 'rgba(255,255,255,0.7)';
+      ctx.lineWidth = lw; ctx.stroke();
+      ctx.setLineDash([]);
+    }
+    if (i !== panActif) {
+      const c = centre(p.coins);
+      ctx.font = `${13 / echelle}px system-ui`; ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+      ctx.fillText(p.nom, c[0], c[1]);
+    }
+  });
+  const p = ch.pans[panActif];
+  if (!p?.coins) return;
+  // poignées
+  const r = 13 / echelle;
+  const libelles = p.forme === 'triangle' ? ['1', '2', '3'] : ['1', '2', '3', '4'];
+  p.coins.forEach(([x, y], k) => poignee(ctx, x, y, r, COULEURS[panActif % COULEURS.length], libelles[k]));
+  for (const [k, ex] of (p.exclusions || []).entries()) {
+    if (k !== zoneActive) continue;
+    ex.forEach(([x, y]) => poignee(ctx, x, y, r * 0.75, '#ffffff', ''));
+  }
+}
+
+function poignee(ctx, x, y, r, coul, txt) {
+  ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(0,0,0,0.25)'; ctx.fill();
+  ctx.lineWidth = 3 / echelle; ctx.strokeStyle = coul; ctx.stroke();
+  ctx.beginPath(); ctx.arc(x, y, 2 / echelle, 0, Math.PI * 2); ctx.fillStyle = coul; ctx.fill();
+  if (txt) {
+    ctx.font = `bold ${11 / echelle}px system-ui`; ctx.fillStyle = '#fff'; ctx.textAlign = 'center';
+    ctx.fillText(txt, x, y - r - 4 / echelle);
+  }
+}
+
+const centre = (pts) => [pts.reduce((s, p) => s + p[0], 0) / pts.length, pts.reduce((s, p) => s + p[1], 0) / pts.length];
+
+let glisse = null; // { liste, index, dx, dy }
+function pointPhoto(ev) {
+  const r = editeur.getBoundingClientRect();
+  return [(ev.clientX - r.left) / echelle, (ev.clientY - r.top) / echelle];
+}
+
+editeur.addEventListener('pointerdown', (ev) => {
+  const [x, y] = pointPhoto(ev);
+  const seuil = 26 / echelle;
+  const p = ch.pans[panActif];
+  const proche = (pts) => {
+    let best = -1, d = seuil;
+    pts.forEach(([px, py], k) => { const dd = Math.hypot(px - x, py - y); if (dd < d) { d = dd; best = k; } });
+    return best;
+  };
+  if (p?.coins) {
+    // poignées de la zone active, puis des coins du pan, puis des autres zones
+    if (zoneActive >= 0) {
+      const k = proche(p.exclusions[zoneActive]);
+      if (k >= 0) return demarrer(ev, p.exclusions[zoneActive], k, x, y);
+    }
+    const k = proche(p.coins);
+    if (k >= 0) return demarrer(ev, p.coins, k, x, y);
+    for (const [z, ex] of (p.exclusions || []).entries()) {
+      const kk = proche(ex);
+      if (kk >= 0 || pointDansPolygone(x, y, ex)) {
+        zoneActive = z; majPanneauPan();
+        if (kk >= 0) return demarrer(ev, ex, kk, x, y);
+        return;
+      }
+    }
+  }
+  // toucher un autre pan le sélectionne
+  for (let i = ch.pans.length - 1; i >= 0; i--) {
+    if (i !== panActif && ch.pans[i].coins && pointDansPolygone(x, y, ch.pans[i].coins)) {
+      panActif = i; zoneActive = -1; majPanneauPan(); return;
+    }
+  }
+  if (zoneActive >= 0) { zoneActive = -1; majPanneauPan(); }
+});
+
+function demarrer(ev, liste, index, x, y) {
+  ev.preventDefault();
+  editeur.setPointerCapture(ev.pointerId);
+  glisse = { liste, index, dx: liste[index][0] - x, dy: liste[index][1] - y };
+  afficherLoupe(ev, liste[index]);
+}
+
+editeur.addEventListener('pointermove', (ev) => {
+  if (!glisse) return;
+  ev.preventDefault();
+  const [x, y] = pointPhoto(ev);
+  const pt = [Math.min(Math.max(x + glisse.dx, 0), photo.width), Math.min(Math.max(y + glisse.dy, 0), photo.height)];
+  glisse.liste[glisse.index] = pt;
+  dessinerEditeur();
+  afficherLoupe(ev, pt);
+});
+const finGlisse = () => {
+  if (!glisse) return;
+  glisse = null; loupe.hidden = true; calques = null; sauver();
+};
+editeur.addEventListener('pointerup', finGlisse);
+editeur.addEventListener('pointercancel', finGlisse);
+
+function afficherLoupe(ev, [x, y]) {
+  loupe.hidden = false;
+  const r = editeur.getBoundingClientRect();
+  loupe.classList.toggle('droite', ev.clientX - r.left < r.width / 2);
+  const ctx = loupe.getContext('2d');
+  const Z = 3, L = loupe.width; // zoom ×3 par rapport à l'affichage
+  const zoom = (echelle * Z * L) / 120;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#000'; ctx.fillRect(0, 0, L, L);
+  ctx.setTransform(zoom, 0, 0, zoom, L / 2 - x * zoom, L / 2 - y * zoom);
+  ctx.drawImage(photo, 0, 0);
+  const p = ch.pans[panActif];
+  ctx.lineWidth = 1.5 / zoom;
+  ctx.strokeStyle = COULEURS[panActif % COULEURS.length];
+  tracePoly(ctx, p.coins); ctx.stroke();
+  ctx.strokeStyle = '#fff';
+  for (const ex of p.exclusions || []) { tracePoly(ctx, ex); ctx.stroke(); }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(L / 2 - 18, L / 2); ctx.lineTo(L / 2 + 18, L / 2);
+  ctx.moveTo(L / 2, L / 2 - 18); ctx.lineTo(L / 2, L / 2 + 18); ctx.stroke();
+}
+
+function majPanneauPan() {
+  const puces = $('#puces-pans');
+  puces.innerHTML = '';
+  ch.pans.forEach((p, i) => {
+    const b = document.createElement('button');
+    b.className = 'puce' + (i === panActif ? ' active' : '');
+    b.style.setProperty('--couleur', COULEURS[i % COULEURS.length]);
+    b.textContent = p.nom || `Pan ${i + 1}`;
+    b.onclick = () => {
+      panActif = i; zoneActive = -1;
+      if (!ch.pans[i].coins) { ch.pans[i].coins = coinsParDefaut(ch.pans[i].forme, i); sauver(); }
+      majPanneauPan();
+    };
+    puces.appendChild(b);
+  });
+  const ajout = document.createElement('button');
+  ajout.className = 'puce ajout'; ajout.textContent = '+ Pan';
+  ajout.onclick = () => {
+    ch.pans.push(nouveauPan()); panActif = ch.pans.length - 1; zoneActive = -1; calques = null; sauver(); majPanneauPan();
+  };
+  puces.appendChild(ajout);
+
+  const p = ch.pans[panActif];
+  $('#reglages-pan').hidden = !p;
+  if (!p) return dessinerEditeur();
+  $$('#forme-pan button').forEach((b) => b.classList.toggle('actif', b.dataset.forme === p.forme));
+  $('#pan-largeur').value = fmt(p.largeurBas);
+  $('#pan-largeur-haut').value = fmt(p.largeurHaut);
+  $('#pan-rampant').value = fmt(p.rampant);
+  $('#pan-nom').value = p.nom || '';
+  $('#pan-faitage').checked = p.faitage !== false;
+  $('#pan-faitage').closest('label').hidden = p.forme === 'triangle';
+  $('#champ-largeur-haut').hidden = p.forme !== 'trapeze';
+  $('#btn-suppr-zone').hidden = zoneActive < 0;
+  $('#aide-pans').innerHTML = p.forme === 'triangle'
+    ? 'Placez <b>1</b> sur la pointe de la croupe, <b>2</b> et <b>3</b> aux coins de l\'égout (droite, gauche). Maintenez le doigt : une loupe aide à viser.'
+    : 'Placez <b>1</b> et <b>2</b> aux coins du faîtage (gauche, droite), <b>3</b> et <b>4</b> aux coins de l\'égout (droite, gauche). Une loupe aide à viser.';
+  dessinerEditeur();
+}
+
+$$('#forme-pan button').forEach((b) => b.addEventListener('click', () => {
+  const p = ch.pans[panActif];
+  const f = b.dataset.forme;
+  if (f === p.forme) return;
+  if (f === 'triangle' && p.coins.length === 4) {
+    const [a, bb, c, d] = p.coins;
+    p.coins = [[(a[0] + bb[0]) / 2, (a[1] + bb[1]) / 2], c, d];
+  } else if (f !== 'triangle' && p.coins.length === 3) {
+    const [s, c, d] = p.coins;
+    const ecart = (c[0] - d[0]) * 0.15;
+    p.coins = [[s[0] - ecart, s[1]], [s[0] + ecart, s[1]], c, d];
+  }
+  if (f === 'trapeze' && !num(p.largeurHaut) && num(p.largeurBas)) p.largeurHaut = Math.round(num(p.largeurBas) * 50) / 100;
+  p.forme = f; calques = null; sauver(); majPanneauPan();
+}));
+
+for (const [sel, cle] of [['#pan-largeur', 'largeurBas'], ['#pan-largeur-haut', 'largeurHaut'], ['#pan-rampant', 'rampant']]) {
+  $(sel).addEventListener('input', (e) => { ch.pans[panActif][cle] = num(e.target.value) || ''; calques = null; sauver(); });
+}
+$('#pan-nom').addEventListener('input', (e) => {
+  ch.pans[panActif].nom = e.target.value; sauver();
+  const puce = $$('#puces-pans .puce')[panActif]; if (puce) puce.textContent = e.target.value || `Pan ${panActif + 1}`;
+  dessinerEditeur();
+});
+$('#pan-faitage').addEventListener('change', (e) => { ch.pans[panActif].faitage = e.target.checked; calques = null; sauver(); });
+$('#btn-zone').addEventListener('click', () => {
+  const p = ch.pans[panActif];
+  const [cx, cy] = centre(p.coins);
+  const t = Math.min(photo.width, photo.height) * 0.07;
+  p.exclusions = p.exclusions || [];
+  p.exclusions.push([[cx - t, cy - t], [cx + t, cy - t], [cx + t, cy + t], [cx - t, cy + t]]);
+  zoneActive = p.exclusions.length - 1; calques = null; sauver(); majPanneauPan();
+  toast('Déplacez les 4 coins blancs autour de la lucarne ou de la cheminée.');
+});
+$('#btn-suppr-zone').addEventListener('click', () => {
+  const p = ch.pans[panActif];
+  if (zoneActive < 0) return;
+  p.exclusions.splice(zoneActive, 1); zoneActive = -1; calques = null; sauver(); majPanneauPan();
+});
+$('#btn-suppr-pan').addEventListener('click', () => {
+  if (!confirm(`Supprimer « ${ch.pans[panActif].nom} » ?`)) return;
+  ch.pans.splice(panActif, 1); panActif = Math.max(0, panActif - 1); calques = null; sauver();
+  if (!ch.pans.length) ch.pans.push(nouveauPan());
+  majPanneauPan();
+});
+
+// ---------- étape 3 : tuile et rendu ----------
+let calques = null, calquesCle = '';
+const canvasAvant = $('#rendu-avant'), canvasApres = $('#rendu-apres');
+
+function construireCatalogue() {
+  const cat = $('#catalogue');
+  cat.innerHTML = '';
+  for (const m of MODELES) {
+    if (!m.coloris.length) continue;
+    const bloc = document.createElement('div');
+    bloc.className = 'modele';
+    bloc.innerHTML = `<h4>${m.marque} ${m.nom} <small>${m.description}</small></h4><div class="coloris-liste"></div>`;
+    for (const c of m.coloris) {
+      const b = document.createElement('button');
+      b.className = 'coloris' + (ch.colorisId === c.id ? ' actif' : '');
+      b.innerHTML = `<span class="pastille" style="background-image:url('textures/${c.id}.jpg')"></span>${c.nom}`;
+      b.onclick = () => choisirColoris(m, c);
+      $('.coloris-liste', bloc).appendChild(b);
+    }
+    cat.appendChild(bloc);
+  }
+  const autres = MODELES.filter((m) => !m.coloris.length).map((m) => m.nom).join(', ');
+  const p = document.createElement('p');
+  p.className = 'aide';
+  p.textContent = `Sans photo de rendu pour l'instant (calcul seulement) : ${autres}.`;
+  cat.appendChild(p);
+}
+
+function choisirColoris(m, c) {
+  if (ch.modeleId !== m.id) { ch.modeleId = m.id; ch.pureau = m.pureau; }
+  ch.colorisId = c.id;
+  sauver();
+  construireCatalogue();
+  lancerRendu();
+}
+
+function ouvrirTuile() {
+  if (!photo) return allerA('photo');
+  construireCatalogue();
+  canvasAvant.width = photo.width; canvasAvant.height = photo.height;
+  canvasAvant.getContext('2d').drawImage(photo, 0, 0);
+  if (!calques) { canvasApres.width = photo.width; canvasApres.height = photo.height; canvasApres.getContext('2d').drawImage(photo, 0, 0); }
+  const r = ch.rendu || {};
+  $('#r-expo').value = Math.round((r.exposition ?? 1) * 100);
+  $('#r-sat').value = Math.round((r.saturation ?? 0.9) * 100);
+  $('#r-lum').value = Math.round((r.lumiere ?? 1) * 100);
+  majSorties();
+  if (ch.colorisId) lancerRendu();
+  else $('#aide-rendu').textContent = 'Choisissez une tuile et un coloris ci-dessous.';
+}
+
+function cleRendu() {
+  const t = tuileCourante();
+  return JSON.stringify([ch.id, ch.colorisId, t.pureau, t.largeurUtile, photo.width, ch.pans.map((p) => [p.id, p.forme, p.coins, p.largeurBas, p.largeurHaut, p.rampant, p.exclusions, p.faitage])]);
+}
+
+const pansRendables = () => ch.pans.filter((p) => p.coins && panValide(p)).map((p) => ({ ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant) }));
+
+async function assurerRendu() {
+  if (!photo || !ch.colorisId) return false;
+  const pans = pansRendables();
+  if (!pans.length) return false;
+  const cle = cleRendu();
+  if (!calques || calquesCle !== cle) {
+    calques = await preparerRendu(photo, pans, tuileCourante(), ch.colorisId);
+    calquesCle = cle;
+  }
+  composer(calques, ch.rendu || {}, canvasApres);
+  return true;
+}
+
+let renduEnCours = null;
+async function lancerRendu() {
+  const sansDim = ch.pans.filter((p) => p.coins && !panValide(p));
+  const aide = $('#aide-rendu');
+  if (!pansRendables().length) {
+    aide.innerHTML = '<span class="alerte">Saisissez la largeur et le rampant de chaque pan (étape 2) : ils servent à mettre les tuiles à la bonne taille.</span>';
+    return;
+  }
+  aide.textContent = sansDim.length ? `${sansDim.map((p) => p.nom).join(', ')} : dimensions manquantes, pan non rendu.` : '';
+  $('#attente').hidden = false;
+  await new Promise((r) => setTimeout(r, 30));
+  const tache = (renduEnCours = (async () => {
+    try { await assurerRendu(); }
+    catch (e) { console.error(e); toast('Le rendu a échoué : ' + e.message); }
+  })());
+  await tache;
+  if (renduEnCours === tache) $('#attente').hidden = true;
+}
+
+function majSorties() {
+  $$('.reglages-rendu input[type=range]').forEach((i) => (i.nextElementSibling.textContent = `${i.value} %`));
+}
+let minuterieCompo = null;
+for (const [sel, cle] of [['#r-expo', 'exposition'], ['#r-sat', 'saturation'], ['#r-lum', 'lumiere']]) {
+  $(sel).addEventListener('input', (e) => {
+    ch.rendu = { ...(ch.rendu || {}), [cle]: e.target.value / 100 };
+    majSorties(); sauver();
+    if (!calques) return;
+    cancelAnimationFrame(minuterieCompo);
+    minuterieCompo = requestAnimationFrame(() => composer(calques, ch.rendu, canvasApres));
+  });
+}
+$('#btn-reset-rendu').addEventListener('click', () => {
+  ch.rendu = { exposition: 1, saturation: 0.9, lumiere: 1 }; sauver(); ouvrirTuile();
+});
+
+// curseur avant/après
+const comparateur = $('#comparateur');
+let compareActif = false;
+function placerSeparateur(ev) {
+  const r = comparateur.getBoundingClientRect();
+  const pc = Math.min(Math.max((ev.clientX - r.left) / r.width, 0), 1) * 100;
+  $('#avant-clip').style.clipPath = `inset(0 ${100 - pc}% 0 0)`;
+  $('#separateur').style.left = `${pc}%`;
+}
+comparateur.addEventListener('pointerdown', (ev) => { compareActif = true; comparateur.setPointerCapture(ev.pointerId); placerSeparateur(ev); });
+comparateur.addEventListener('pointermove', (ev) => { if (compareActif) placerSeparateur(ev); });
+comparateur.addEventListener('pointerup', () => (compareActif = false));
+comparateur.addEventListener('pointercancel', () => (compareActif = false));
+
+const nomFichier = (suffixe, ext) => `${(ch.nom || 'chantier').replace(/[^\p{L}\p{N}]+/gu, '_')}_${suffixe}.${ext}`;
+
+$('#btn-img-apres').addEventListener('click', async () => {
+  if (!(await assurerRendu())) return toast("Choisissez d'abord une tuile.");
+  await partagerFichier(await versBlob(canvasApres, 0.92), nomFichier('apres', 'jpg'));
+});
+$('#btn-img-duo').addEventListener('click', async () => {
+  if (!(await assurerRendu())) return toast("Choisissez d'abord une tuile.");
+  const W = photo.width, H = photo.height, vertical = W > H;
+  const c = document.createElement('canvas');
+  const bandeau = Math.round(Math.max(W, H) * 0.045);
+  c.width = vertical ? W : W * 2 + 8;
+  c.height = vertical ? H * 2 + 8 + bandeau : H + bandeau;
+  const cx = c.getContext('2d');
+  cx.fillStyle = '#fff'; cx.fillRect(0, 0, c.width, c.height);
+  cx.drawImage(photo, 0, 0);
+  cx.drawImage(canvasApres, vertical ? 0 : W + 8, vertical ? H + 8 : 0);
+  const etiquette = (t, x, y) => {
+    cx.font = `bold ${bandeau * 0.6}px system-ui`;
+    const w = cx.measureText(t).width + bandeau * 0.6;
+    cx.fillStyle = 'rgba(0,0,0,.6)'; cx.fillRect(x, y, w, bandeau);
+    cx.fillStyle = '#fff'; cx.fillText(t, x + bandeau * 0.3, y + bandeau * 0.72);
+  };
+  etiquette('AVANT', 10, 10);
+  etiquette('APRÈS', (vertical ? 0 : W + 8) + 10, (vertical ? H + 8 : 0) + 10);
+  const t = tuileCourante();
+  cx.fillStyle = '#23272B';
+  cx.font = `${bandeau * 0.5}px system-ui`;
+  cx.fillText(`${t.marque} ${t.nom} ${t.coloris} · simulation AvanToit`, 10, c.height - bandeau * 0.3);
+  await partagerFichier(await versBlob(c, 0.9), nomFichier('avant_apres', 'jpg'));
+});
+
+// ---------- étape 4 : métré ----------
+function ouvrirMetre() {
+  const sel = $('#m-modele');
+  sel.innerHTML = MODELES.map((m) => `<option value="${m.id}">${m.marque} ${m.nom}</option>`).join('');
+  sel.value = ch.modeleId;
+  remplirTuile();
+  $$('[data-lin]').forEach((i) => (i.value = fmt(ch.lineaires?.[i.dataset.lin] ?? '')));
+  $$('[data-reg]').forEach((i) => {
+    const v = reglages[i.dataset.reg];
+    if (i.type === 'checkbox') i.checked = !!v; else i.value = typeof v === 'number' ? fmt(v) : v;
+  });
+  construirePansMetre();
+  majResultat();
+}
+
+function remplirTuile() {
+  const t = tuileCourante();
+  const m = modele(ch.modeleId);
+  $('#m-pureau').value = fmt(t.pureau);
+  $('#m-largeur-utile').value = fmt(t.largeurUtile);
+  $('#liste-pureaux').innerHTML = m.pureauOptions.map((p) => `<option value="${fmt(p)}">`).join('');
+  $$('[data-acc]').forEach((i) => (i.value = fmt(t.accessoires[i.dataset.acc])));
+  const parM2 = m.parM2?.[t.pureau];
+  const plage = `pureau ${fmt(m.pureauMin)} à ${fmt(m.pureauMax)} cm`;
+  const dens = Math.round(10000 / (t.pureau * t.largeurUtile) * 10) / 10;
+  let info = `${m.description}. Fiche : ${plage}${parM2 ? `, ${parM2} tuiles/m² à ${fmt(t.pureau)} cm` : ''}. Calcul : ${fmt(dens)} tuiles/m².`;
+  if (t.pureau < m.pureauMin || t.pureau > m.pureauMax) info += ' ⚠ Pureau hors de la fiche.';
+  if (m.aVerifier) info += ` (${m.aVerifier})`;
+  $('#m-info-tuile').textContent = info;
+}
+
+$('#m-modele').addEventListener('change', (e) => {
+  const m = modele(e.target.value);
+  ch.modeleId = m.id; ch.pureau = m.pureau;
+  const c = colorisParId(ch.colorisId);
+  if (c && c.modele.id !== m.id) { ch.colorisId = null; calques = null; }
+  sauver(); remplirTuile(); majResultat();
+});
+$('#m-pureau').addEventListener('input', (e) => { ch.pureau = num(e.target.value) || ''; calques = null; sauver(); remplirInfo(); });
+$('#m-largeur-utile').addEventListener('input', (e) => {
+  const id = ch.modeleId;
+  tuilesPerso[id] = { ...(tuilesPerso[id] || {}), largeurUtile: num(e.target.value) || undefined };
+  store.enregistrerTuilesPerso(tuilesPerso); calques = null; remplirInfo();
+});
+function remplirInfo() {
+  // met à jour l'info sans écraser le champ en cours de saisie
+  const actif = document.activeElement;
+  const v = actif?.value;
+  remplirTuile();
+  if (actif && v !== undefined) actif.value = v;
+  majResultat();
+}
+$$('[data-acc]').forEach((i) => i.addEventListener('input', () => {
+  const id = ch.modeleId;
+  const perso = tuilesPerso[id] || {};
+  perso.accessoires = { ...(perso.accessoires || {}), [i.dataset.acc]: num(i.value) };
+  tuilesPerso[id] = perso;
+  store.enregistrerTuilesPerso(tuilesPerso); majResultat();
+}));
+$('#btn-reset-tuile').addEventListener('click', () => {
+  delete tuilesPerso[ch.modeleId];
+  store.enregistrerTuilesPerso(tuilesPerso);
+  ch.pureau = modele(ch.modeleId).pureau; calques = null; sauver();
+  remplirTuile(); majResultat();
+});
+$$('[data-lin]').forEach((i) => i.addEventListener('input', () => {
+  ch.lineaires = { ...(ch.lineaires || {}), [i.dataset.lin]: num(i.value) || '' }; sauver(); majResultat();
+}));
+$$('[data-reg]').forEach((i) => i.addEventListener(i.type === 'checkbox' ? 'change' : 'input', () => {
+  const k = i.dataset.reg;
+  reglages[k] = i.type === 'checkbox' ? i.checked : (typeof REGLAGES_DEFAUT[k] === 'number' ? num(i.value) : i.value);
+  store.enregistrerReglages(reglages); majResultat();
+}));
+
+function construirePansMetre() {
+  const zone = $('#m-pans');
+  zone.innerHTML = '';
+  ch.pans.forEach((p, i) => {
+    const d = document.createElement('div');
+    d.className = 'carte-pan';
+    d.style.setProperty('--couleur', COULEURS[i % COULEURS.length]);
+    d.innerHTML = `
+      <div class="ligne-titre"><b></b>
+        <select data-k="forme"><option value="rectangle">Rectangle</option><option value="trapeze">Trapèze</option><option value="triangle">Croupe</option></select></div>
+      <div class="grille-3">
+        <label class="champ">Égout (m)<input data-k="largeurBas" type="text" inputmode="decimal"></label>
+        <label class="champ" ${p.forme === 'trapeze' ? '' : 'hidden'}>Faîtage (m)<input data-k="largeurHaut" type="text" inputmode="decimal"></label>
+        <label class="champ">Rampant (m)<input data-k="rampant" type="text" inputmode="decimal"></label>
+        <label class="champ">À déduire (m²)<input data-k="deduction" type="text" inputmode="decimal"></label>
+      </div>
+      <div class="resume"></div>`;
+    $('b', d).textContent = p.nom || `Pan ${i + 1}`;
+    $('[data-k=forme]', d).value = p.forme;
+    $$('input', d).forEach((inp) => {
+      inp.value = fmt(p[inp.dataset.k]);
+      inp.addEventListener('input', () => { p[inp.dataset.k] = num(inp.value) || ''; calques = null; sauver(); majResultat(); });
+    });
+    $('[data-k=forme]', d).addEventListener('change', (e) => {
+      const f = e.target.value;
+      if (p.coins && (f === 'triangle') !== (p.forme === 'triangle')) {
+        p.coins = photo ? coinsParDefaut(f, i) : null; p.exclusions = [];
+        toast('Pensez à replacer les coins de ce pan sur la photo.');
+      }
+      if (f === 'trapeze' && !num(p.largeurHaut) && num(p.largeurBas)) p.largeurHaut = Math.round(num(p.largeurBas) * 50) / 100;
+      p.forme = f; calques = null; sauver(); construirePansMetre(); majResultat();
+    });
+    zone.appendChild(d);
+  });
+}
+$('#m-ajout-pan').addEventListener('click', () => {
+  const p = nouveauPan(); p.coins = null;
+  ch.pans.push(p); sauver(); construirePansMetre(); majResultat();
+});
+
+function resultatCourant() {
+  const pans = ch.pans.map((p) => ({ ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant), deduction: num(p.deduction) }));
+  return calculChantier(pans, tuileCourante(), ch.lineaires || {}, reglages);
+}
+
+function majResultat() {
+  const t = tuileCourante();
+  // résumé par pan
+  $$('#m-pans .carte-pan').forEach((d, i) => {
+    const p = ch.pans[i];
+    const pp = { ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant), deduction: num(p.deduction) };
+    $('.resume', d).textContent = panValide(pp)
+      ? (() => { const r = calculPan(pp, t, reglages); return `${fmt(r.surface)} m² · ${r.rangs} rangées · ${r.tuilesBrut} tuiles · ${fmt(r.liteauxMl)} ml de liteaux`; })()
+      : 'Saisissez la largeur à l\'égout et le rampant.';
+  });
+  const zone = $('#m-resultat');
+  if (!(t.pureau > 0) || !(t.largeurUtile > 0)) { zone.innerHTML = '<p class="alerte">Pureau ou largeur utile manquant.</p>'; return; }
+  const r = resultatCourant();
+  if (!r.pans.length) { zone.innerHTML = '<p class="alerte">Saisissez les dimensions d\'au moins un pan.</p>'; return; }
+  let html = `<div class="chiffres"><div><b>${fmt(r.surface)}</b><span>m² de toiture</span></div>
+    <div><b>${r.rangs}</b><span>rangées</span></div><div><b>${r.tuiles}</b><span>tuiles (pertes incl.)</span></div></div>
+    <table class="tableau"><tbody>`;
+  let cat = '';
+  for (const l of r.lignes) {
+    if (l.categorie !== cat) { cat = l.categorie; html += `<tr class="cat"><td colspan="2">${cat}</td></tr>`; }
+    html += `<tr><td>${echapper(l.designation)}<span class="detail">${echapper(l.detail)}</span></td><td class="q">${fmt(l.quantite)} ${l.unite}</td></tr>`;
+  }
+  html += '</tbody></table>';
+  if (!num(ch.lineaires?.faitage) && !num(ch.lineaires?.rives) && !num(ch.lineaires?.egout)) {
+    html += '<p class="aide">Ajoutez les longueurs de faîtage, rives et égout pour compter les accessoires.</p>';
+  }
+  zone.innerHTML = html;
+}
+const echapper = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+
+// ---------- étape 5 : export ----------
+function ouvrirExport() {
+  const r = resultatCourant();
+  $('#apercu-liste').textContent = r.lignes.length ? texteListe(r) : 'Rien à exporter : saisissez les dimensions des pans (étape 4).';
+}
+const libelleTuile = () => { const t = tuileCourante(); return `Tuile : ${t.marque} ${t.nom}${t.coloris ? ' ' + t.coloris : ''}, pureau ${fmt(t.pureau)} cm`; };
+
+$('#btn-csv').addEventListener('click', async () => {
+  const r = resultatCourant();
+  if (!r.lignes.length) return toast('Saisissez d\'abord les dimensions des pans.');
+  await partagerFichier(new Blob([csvListe(r)], { type: 'text/csv;charset=utf-8' }), nomFichier('materiaux', 'csv'));
+});
+$('#btn-copier').addEventListener('click', async () => {
+  const r = resultatCourant();
+  if (!r.lignes.length) return toast('Saisissez d\'abord les dimensions des pans.');
+  try { await navigator.clipboard.writeText(texteListe(r)); toast('Liste copiée.'); }
+  catch { toast('Copie impossible : sélectionnez le texte ci-dessous.'); }
+});
+$('#btn-pdf').addEventListener('click', async (e) => {
+  const r = resultatCourant();
+  if (!r.lignes.length) return toast('Saisissez d\'abord les dimensions des pans.');
+  const b = e.currentTarget; b.disabled = true; const txt = b.textContent; b.textContent = 'Préparation du PDF…';
+  try {
+    let avant = null, apres = null;
+    if (photo && ch.colorisId) {
+      try { if (await assurerRendu()) { avant = photo; apres = canvasApres; } } catch (err) { console.error(err); }
+    }
+    const blob = await pdfChantier({ chantier: ch, tuileLibelle: libelleTuile(), resultat: r, avant, apres });
+    await partagerFichier(blob, nomFichier('materiaux', 'pdf'));
+  } catch (err) {
+    console.error(err); toast('PDF impossible : ' + err.message);
+  } finally { b.disabled = false; b.textContent = txt; }
+});
+
+// ---------- démarrage ----------
+(async () => {
+  const id = location.hash.slice(1);
+  if (id && (await store.lireChantier(id))) ouvrirChantier(id);
+  else afficherAccueil();
+})();
+
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}

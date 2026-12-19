@@ -1,0 +1,321 @@
+// Rendu avant/après dans le navigateur, sans IA :
+// 1. pour chaque pan, une couverture neuve est construite en vraie grandeur avec les
+//    rangs de la photo fabricant, à l'échelle de la tuile (largeur utile, pureau) ;
+// 2. elle est projetée sur la photo par homographie (4 coins touchés par le couvreur) ;
+// 3. la lumière basse fréquence de la photo d'origine est reportée (ombres, dégradés) ;
+// 4. les zones à garder (lucarnes, cheminées) ne sont pas touchées.
+
+import { transformPan, inverse, appliquer } from './geom.js';
+
+const MARGE = 0.6; // m de couverture en plus autour du pan
+
+function rng(seed) {
+  let a = seed >>> 0;
+  return () => {
+    a |= 0; a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function hash(str) {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return h >>> 0;
+}
+
+const texCache = new Map();
+export async function chargerTexture(id, base = 'textures/') {
+  if (texCache.has(id)) return texCache.get(id);
+  const p = (async () => {
+    const meta = await (await fetch(`${base}${id}.json`)).json();
+    const img = new Image();
+    img.src = `${base}${id}.jpg`;
+    await img.decode();
+    const c = document.createElement('canvas');
+    c.width = 32; c.height = 32;
+    const cx = c.getContext('2d');
+    cx.drawImage(img, 0, 0, 32, 32);
+    const d = cx.getImageData(0, 0, 32, 32).data;
+    let r = 0, g = 0, b = 0;
+    for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
+    const n = d.length / 4;
+    meta.moyenne = [r / n, g / n, b / n];
+    meta.img = img;
+    return meta;
+  })();
+  texCache.set(id, p);
+  try { return await p; } catch (e) { texCache.delete(id); throw e; }
+}
+
+// Densité de la photo (px par m) aux coins du pan, pour choisir la résolution de la texture
+function densiteMax(H, pan) {
+  let best = 0;
+  const pts = [[0, 0], [pan.largeurBas, 0], [pan.largeurBas, pan.rampant], [0, pan.rampant]];
+  for (const [x, y] of pts) {
+    const p0 = appliquer(H, x + MARGE, y + MARGE);
+    const p1 = appliquer(H, x + MARGE + 0.1, y + MARGE);
+    const p2 = appliquer(H, x + MARGE, y + MARGE + 0.1);
+    best = Math.max(best, Math.hypot(p1[0] - p0[0], p1[1] - p0[1]) * 10, Math.hypot(p2[0] - p0[0], p2[1] - p0[1]) * 10);
+  }
+  return best;
+}
+
+// Couverture neuve en vraie grandeur (canvas), ppm pixels par mètre
+function construireCouverture(pan, tuile, tex, ppm, seed) {
+  const W = Math.ceil((Number(pan.largeurBas) + 2 * MARGE) * ppm);
+  const Hh = Math.ceil((Number(pan.rampant) + 2 * MARGE) * ppm);
+  const c = document.createElement('canvas');
+  c.width = W; c.height = Hh;
+  const ctx = c.getContext('2d');
+  ctx.imageSmoothingQuality = 'high';
+  const rand = rng(seed);
+  const tw = (tuile.largeurUtile / 100) * ppm;
+  const pu = (tuile.pureau / 100) * ppm;
+  const sx = tw / tex.tileW;
+  const rows = tex.rows;
+  // les rangs partent de l'égout (bas du pan)
+  const yEgout = (Number(pan.rampant) + MARGE) * ppm;
+  const nHaut = Math.ceil(yEgout / pu) + 1;
+  const nBas = Math.ceil((Hh - yEgout) / pu) + 1;
+  for (let r = -nBas; r < nHaut; r++) {
+    const y1 = yEgout - r * pu;
+    const y0 = y1 - pu;
+    let x = -((((r % 2) + 2) % 2) * 0.5 + rand()) * tw;
+    while (x < W) {
+      const row = rows[Math.floor(rand() * rows.length)];
+      const j = row.joints;
+      const k0 = Math.floor(rand() * (j.length - 1));
+      const k1 = k0 + 1 + Math.floor(rand() * (j.length - 1 - k0));
+      const segW = j[k1] - j[k0];
+      const dw = segW * sx;
+      ctx.drawImage(tex.img, j[k0], row.y0, segW, row.y1 - row.y0, x, y0, dw + 0.5, pu + 0.5);
+      x += dw;
+    }
+  }
+  // faîtage simplifié (pas sur une croupe)
+  if (pan.forme !== 'triangle' && pan.faitage !== false) {
+    const fh = 0.16 * ppm, y0 = MARGE * ppm;
+    const [r, g, b] = tex.moyenne.map((v) => v * 0.8);
+    const grad = ctx.createLinearGradient(0, y0, 0, y0 + fh);
+    const col = (k) => `rgb(${r * k | 0},${g * k | 0},${b * k | 0})`;
+    grad.addColorStop(0, col(0.65)); grad.addColorStop(0.35, col(1.1));
+    grad.addColorStop(0.7, col(0.95)); grad.addColorStop(1, col(0.6));
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, y0, W, fh);
+    ctx.fillStyle = 'rgba(0,0,0,0.45)';
+    const L = 0.42 * ppm;
+    for (let x = rand() * L; x < W; x += L) ctx.fillRect(x, y0, Math.max(2, 0.025 * ppm), fh);
+    ctx.fillStyle = 'rgba(0,0,0,0.5)';
+    ctx.fillRect(0, y0 + fh, W, Math.max(2, 0.03 * ppm));
+  }
+  return c;
+}
+
+// Pyramide de niveaux (mipmaps) pour éviter le moiré au loin
+function pyramide(canvas) {
+  const niveaux = [];
+  let cur = canvas;
+  for (;;) {
+    const d = cur.getContext('2d').getImageData(0, 0, cur.width, cur.height);
+    niveaux.push({ w: cur.width, h: cur.height, d: d.data });
+    if (cur.width <= 8 || cur.height <= 8 || niveaux.length > 10) break;
+    const n = document.createElement('canvas');
+    n.width = Math.max(1, cur.width >> 1); n.height = Math.max(1, cur.height >> 1);
+    const nc = n.getContext('2d');
+    nc.imageSmoothingQuality = 'high';
+    nc.drawImage(cur, 0, 0, n.width, n.height);
+    cur = n;
+  }
+  return niveaux;
+}
+
+function echantillon(niv, u, v, out, o) {
+  const { w, h, d } = niv;
+  u = Math.min(Math.max(u - 0.5, 0), w - 1.001);
+  v = Math.min(Math.max(v - 0.5, 0), h - 1.001);
+  const x0 = u | 0, y0 = v | 0, fx = u - x0, fy = v - y0;
+  const i00 = (y0 * w + x0) * 4, i10 = i00 + 4, i01 = i00 + w * 4, i11 = i01 + 4;
+  for (let c = 0; c < 3; c++) {
+    const a = d[i00 + c] + (d[i10 + c] - d[i00 + c]) * fx;
+    const b = d[i01 + c] + (d[i11 + c] - d[i01 + c]) * fx;
+    out[o + c] = a + (b - a) * fy;
+  }
+}
+
+// Flou masqué (3 passes de flou boîte ≈ gaussien), sur des tableaux Float32
+function flouBoite(src, w, h, r) {
+  const tmp = new Float32Array(src.length);
+  const dst = new Float32Array(src.length);
+  const k = 1 / (2 * r + 1);
+  for (let y = 0; y < h; y++) {
+    const o = y * w;
+    let acc = 0;
+    for (let x = -r; x <= r; x++) acc += src[o + Math.min(Math.max(x, 0), w - 1)];
+    for (let x = 0; x < w; x++) {
+      tmp[o + x] = acc * k;
+      acc += src[o + Math.min(x + r + 1, w - 1)] - src[o + Math.max(x - r, 0)];
+    }
+  }
+  for (let x = 0; x < w; x++) {
+    let acc = 0;
+    for (let y = -r; y <= r; y++) acc += tmp[Math.min(Math.max(y, 0), h - 1) * w + x];
+    for (let y = 0; y < h; y++) {
+      dst[y * w + x] = acc * k;
+      acc += tmp[Math.min(y + r + 1, h - 1) * w + x] - tmp[Math.max(y - r, 0) * w + x];
+    }
+  }
+  return dst;
+}
+function flou(src, w, h, sigma) {
+  const r = Math.max(1, Math.round(sigma * 0.9));
+  return flouBoite(flouBoite(flouBoite(src, w, h, r), w, h, r), w, h, r);
+}
+
+function mediane(arr) {
+  if (!arr.length) return 1;
+  const s = Float32Array.from(arr).sort();
+  return s[s.length >> 1];
+}
+
+// Prépare les calques du rendu (lent) ; composer() applique ensuite les réglages (rapide).
+// photo : canvas de la photo ; pans : pans avec coins, dimensions, exclusions ; tuile : réglages de la tuile
+export async function preparerRendu(photo, pans, tuile, colorisId) {
+  const tex = await chargerTexture(colorisId);
+  const W = photo.width, H = photo.height;
+  const src = photo.getContext('2d').getImageData(0, 0, W, H).data;
+  const couleur = new Float32Array(W * H * 3);
+  const alpha = new Float32Array(W * H);
+  const panIdx = new Int16Array(W * H).fill(-1);
+  const echant = new Float32Array(3), echant2 = new Float32Array(3);
+
+  for (let p = 0; p < pans.length; p++) {
+    const pan = pans[p];
+    if (!pan.coins || !(pan.largeurBas > 0) || !(pan.rampant > 0)) continue;
+    const Hm = transformPan(pan, MARGE); // m -> px photo
+    if (!Hm) continue;
+    const Hinv = inverse(Hm);
+    if (!Hinv) continue;
+    const dens = densiteMax(Hm, pan);
+    const maxPpm = Math.sqrt(12e6 / ((pan.largeurBas + 2 * MARGE) * (pan.rampant + 2 * MARGE)));
+    const ppm = Math.min(Math.max(dens * 1.2, 30), 500, maxPpm);
+    const seed = hash(`${pan.id}|${colorisId}|${pan.largeurBas}|${pan.rampant}`);
+    const niveaux = pyramide(construireCouverture(pan, tuile, tex, ppm, seed));
+
+    // masque du pan moins les zones à garder (dessiné en canvas pour l'anticrénelage)
+    const mc = document.createElement('canvas');
+    mc.width = W; mc.height = H;
+    const mx = mc.getContext('2d');
+    mx.fillStyle = '#fff';
+    mx.beginPath();
+    pan.coins.forEach(([x, y], i) => (i ? mx.lineTo(x, y) : mx.moveTo(x, y)));
+    mx.closePath(); mx.fill();
+    mx.globalCompositeOperation = 'destination-out';
+    for (const ex of pan.exclusions || []) {
+      mx.beginPath();
+      ex.forEach(([x, y], i) => (i ? mx.lineTo(x, y) : mx.moveTo(x, y)));
+      mx.closePath(); mx.fill();
+    }
+    const md = mx.getImageData(0, 0, W, H).data;
+    let x0 = W, y0 = H, x1 = 0, y1 = 0;
+    for (const [x, y] of pan.coins) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    x0 = Math.max(0, Math.floor(x0) - 1); y0 = Math.max(0, Math.floor(y0) - 1);
+    x1 = Math.min(W - 1, Math.ceil(x1) + 1); y1 = Math.min(H - 1, Math.ceil(y1) + 1);
+
+    const h = Hinv;
+    for (let y = y0; y <= y1; y++) {
+      for (let x = x0; x <= x1; x++) {
+        const i = y * W + x;
+        const a = md[i * 4 + 3] / 255;
+        if (a <= 0) continue;
+        const px = x + 0.5, py = y + 0.5;
+        const X = h[0] * px + h[1] * py + h[2];
+        const Y = h[3] * px + h[4] * py + h[5];
+        const Z = h[6] * px + h[7] * py + h[8];
+        const u = (X / Z) * ppm, v = (Y / Z) * ppm;
+        const z2 = Z * Z;
+        const dux = ((h[0] * Z - X * h[6]) / z2) * ppm, duy = ((h[1] * Z - X * h[7]) / z2) * ppm;
+        const dvx = ((h[3] * Z - Y * h[6]) / z2) * ppm, dvy = ((h[4] * Z - Y * h[7]) / z2) * ppm;
+        const emprise = Math.max(Math.hypot(dux, dvx), Math.hypot(duy, dvy));
+        let lod = Math.log2(Math.max(emprise, 1));
+        lod = Math.min(lod, niveaux.length - 1);
+        const l0 = Math.floor(lod), f = lod - l0;
+        const s0 = 2 ** l0;
+        echantillon(niveaux[l0], u / s0, v / s0, echant, 0);
+        if (f > 0.01 && l0 + 1 < niveaux.length) {
+          const s1 = s0 * 2;
+          echantillon(niveaux[l0 + 1], u / s1, v / s1, echant2, 0);
+          for (let c = 0; c < 3; c++) echant[c] += (echant2[c] - echant[c]) * f;
+        }
+        const o = i * 3;
+        couleur[o] = echant[0]; couleur[o + 1] = echant[1]; couleur[o + 2] = echant[2];
+        alpha[i] = Math.max(alpha[i] * (1 - a), a);
+        if (a > 0.5) panIdx[i] = p;
+      }
+    }
+  }
+
+  // lumière : luminance basse fréquence de la photo d'origine, pan par pan
+  const L = new Float32Array(W * H);
+  for (let i = 0; i < W * H; i++) L[i] = 0.299 * src[i * 4] + 0.587 * src[i * 4 + 1] + 0.114 * src[i * 4 + 2];
+  const ratio = new Float32Array(W * H).fill(1);
+  const sigma = Math.max(4, Math.max(W, H) / 160);
+  let lumToit = 0, nToit = 0;
+  for (let p = 0; p < pans.length; p++) {
+    const mk = new Float32Array(W * H);
+    let n = 0;
+    for (let i = 0; i < W * H; i++) if (panIdx[i] === p) { mk[i] = 1; n++; }
+    if (!n) continue;
+    const Lm = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i++) Lm[i] = L[i] * mk[i];
+    const num = flou(Lm, W, H, sigma), den = flou(mk, W, H, sigma);
+    const vals = [];
+    for (let i = 0; i < W * H; i++) if (mk[i] && (i % 7 === 0)) vals.push(num[i] / (den[i] + 1e-4));
+    const ref = mediane(vals) || 1;
+    for (let i = 0; i < W * H; i++) {
+      if (alpha[i] > 0 && (panIdx[i] === p || (panIdx[i] === -1 && den[i] > 0.05))) {
+        ratio[i] = Math.min(Math.max(num[i] / (den[i] + 1e-4) / ref, 0.35), 1.5);
+      }
+      if (mk[i]) { lumToit += L[i]; nToit++; }
+    }
+  }
+  const [tr, tg, tb] = tex.moyenne;
+  const lumTex = 0.299 * tr + 0.587 * tg + 0.114 * tb;
+  const lumPhoto = nToit ? lumToit / nToit : lumTex;
+  // exposition automatique : à mi-chemin (géométrique) entre la photo fabricant et la photo du toit
+  const expoAuto = Math.min(Math.max(Math.sqrt(lumPhoto / lumTex), 0.55), 1.1);
+
+  return { W, H, src, couleur, alpha, ratio, expoAuto, seed: hash(colorisId) };
+}
+
+// Compose le rendu final avec les réglages { exposition, saturation, lumiere } (1 = neutre)
+export function composer(calques, reglages, cible) {
+  const { W, H, src, couleur, alpha, ratio, expoAuto } = calques;
+  const expo = expoAuto * (reglages.exposition ?? 1);
+  const sat = reglages.saturation ?? 0.9;
+  const force = reglages.lumiere ?? 1;
+  cible.width = W; cible.height = H;
+  const ctx = cible.getContext('2d');
+  const out = ctx.createImageData(W, H);
+  const d = out.data;
+  const rand = rng(calques.seed);
+  for (let i = 0; i < W * H; i++) {
+    const o = i * 4, a = alpha[i];
+    if (a <= 0) {
+      d[o] = src[o]; d[o + 1] = src[o + 1]; d[o + 2] = src[o + 2]; d[o + 3] = 255;
+      continue;
+    }
+    const k = Math.pow(ratio[i], force) * expo;
+    let r = couleur[i * 3] * k, g = couleur[i * 3 + 1] * k, b = couleur[i * 3 + 2] * k;
+    const gr = (r + g + b) / 3;
+    const bruit = (rand() - 0.5) * 4;
+    r = gr + (r - gr) * sat + bruit; g = gr + (g - gr) * sat + bruit; b = gr + (b - gr) * sat + bruit;
+    d[o] = src[o] * (1 - a) + r * a;
+    d[o + 1] = src[o + 1] * (1 - a) + g * a;
+    d[o + 2] = src[o + 2] * (1 - a) + b * a;
+    d[o + 3] = 255;
+  }
+  ctx.putImageData(out, 0, 0);
+  return cible;
+}
