@@ -80,23 +80,22 @@
           <button data-forme="triangle">Croupe</button>
         </div>
         <div class="grille-2">
-          <label class="champ">Largeur à l'égout (m)
+          <label class="champ">Largeur (m)
             <input id="pan-largeur" type="text" inputmode="decimal" step="0.01" min="0">
           </label>
-          <label class="champ" id="champ-largeur-haut">Largeur au faîtage (m)
+          <label class="champ" id="champ-largeur-haut">Largeur en haut (m)
             <input id="pan-largeur-haut" type="text" inputmode="decimal" step="0.01" min="0">
           </label>
-          <label class="champ">Rampant = hauteur (m)
+          <label class="champ">Rampant (m)
             <input id="pan-rampant" type="text" inputmode="decimal" step="0.01" min="0">
           </label>
           <label class="champ">Nom du pan
             <input id="pan-nom" type="text">
           </label>
         </div>
-        <label class="case"><input type="checkbox" id="pan-faitage" checked> Dessiner le faîtage en haut du pan</label>
         <div class="rangee-boutons">
-          <button class="btn" id="btn-zone">+ Zone à garder (lucarne, cheminée…)</button>
-          <button class="btn btn-danger" id="btn-suppr-zone" hidden>Supprimer la zone</button>
+          <button class="btn" id="btn-zone">+ Lucarne, cheminée ou Velux à ne pas couvrir</button>
+          <button class="btn btn-danger" id="btn-suppr-zone" hidden>Supprimer ce contour</button>
           <button class="btn btn-danger" id="btn-suppr-pan">Supprimer ce pan</button>
         </div>
       </div>
@@ -151,14 +150,14 @@
     <div id="m-pans"></div>
     <button class="btn" id="m-ajout-pan">+ Ajouter un pan sans photo</button>
 
-    <h3>Longueurs (ml)</h3>
+    <h3>Longueurs (m)</h3>
     <div class="grille-2">
       <label class="champ">Faîtage <input data-lin="faitage" type="text" inputmode="decimal" step="0.01" min="0"></label>
       <label class="champ">Arêtiers <input data-lin="aretiers" type="text" inputmode="decimal" step="0.01" min="0"></label>
       <label class="champ">Noues <input data-lin="noues" type="text" inputmode="decimal" step="0.01" min="0"></label>
       <label class="champ">Rives gauches <input data-lin="rivesG" type="text" inputmode="decimal" step="0.01" min="0"></label>
       <label class="champ">Rives droites <input data-lin="rivesD" type="text" inputmode="decimal" step="0.01" min="0"></label>
-      <label class="champ">Égout <input data-lin="egout" type="text" inputmode="decimal" step="0.01" min="0"></label>
+      <label class="champ">Égout (bas du toit, côté gouttière) <input data-lin="egout" type="text" inputmode="decimal" step="0.01" min="0"></label>
     </div>
 
     <label class="champ">Type de rive
@@ -170,21 +169,15 @@
       </select>
     </label>
 
-    <h3>Cheminées et fenêtres de toit</h3>
-    <div class="grille-2">
-      <label class="champ">Cheminées (nombre) <input data-opt="cheminees" type="text" inputmode="numeric"></label>
-      <label class="champ">Velux (nombre) <input data-opt="velux" type="text" inputmode="numeric"></label>
-    </div>
-    <p class="aide">Pensez à déduire leur surface dans chaque pan (case « À déduire »).</p>
 
     <details class="bloc-details">
-      <summary>Pièces au mètre de cette tuile</summary>
+      <summary>Pièces par mètre pour cette tuile</summary>
       <div class="grille-2">
-        <label class="champ">Faîtières / ml <input data-acc="faitiere" type="text" inputmode="decimal" step="0.1" min="0"></label>
-        <label class="champ">Arêtiers / ml <input data-acc="aretier" type="text" inputmode="decimal" step="0.1" min="0"></label>
-        <label class="champ">Rives / ml <input data-acc="rive" type="text" inputmode="decimal" step="0.1" min="0"></label>
-        <label class="champ">Égout / ml <input data-acc="egout" type="text" inputmode="decimal" step="0.1" min="0"></label>
-        <label class="champ">Noue / ml <input data-acc="noue" type="text" inputmode="decimal" step="0.1" min="0"></label>
+        <label class="champ">Faîtières par mètre <input data-acc="faitiere" type="text" inputmode="decimal" step="0.1" min="0"></label>
+        <label class="champ">Arêtiers par mètre <input data-acc="aretier" type="text" inputmode="decimal" step="0.1" min="0"></label>
+        <label class="champ">Rives par mètre <input data-acc="rive" type="text" inputmode="decimal" step="0.1" min="0"></label>
+        <label class="champ">Égout par mètre <input data-acc="egout" type="text" inputmode="decimal" step="0.1" min="0"></label>
+        <label class="champ">Noue par mètre <input data-acc="noue" type="text" inputmode="decimal" step="0.1" min="0"></label>
         <label class="champ">Section liteaux (mm) <input id="m-liteau-section" type="text"></label>
       </div>
       <p class="aide">Liteaux : 27 × 40 pour la tuile mécanique, 20 × 40 pour la tuile plate, 40 × 40 pour la tuile béton.</p>

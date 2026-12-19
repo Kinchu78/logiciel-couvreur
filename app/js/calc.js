@@ -133,11 +133,11 @@ export function calculChantier(pans, tuile, lineaires, reglages, options = {}) {
     const ml = lin[a.cle];
     if (ml <= 0) continue;
     if (parMl > 0) {
-      add('Accessoires', `${a.nom} ${tuile.nom}`, arrondiSup(ml * parMl), 'u', `${fr(ml)} ml × ${fr(parMl)} au ml`);
+      add('Accessoires', `${a.nom} ${tuile.nom}`, arrondiSup(ml * parMl), 'u', `${fr(ml)} m × ${fr(parMl)} par m`);
     } else if (a.cle === 'noues') {
-      add('Accessoires', 'Noue (zinc ou alu)', r2(ml), 'ml', '');
+      add('Accessoires', 'Noue (zinc ou alu)', r2(ml), 'm', '');
     } else if (a.cle === 'egout') {
-      add('Accessoires', "Closoir / grille d'égout", r2(ml), 'ml', '');
+      add('Accessoires', "Closoir / grille d'égout", r2(ml), 'm', '');
     }
   }
   // rives
@@ -147,29 +147,29 @@ export function calculChantier(pans, tuile, lineaires, reglages, options = {}) {
   if (mlRives > 0) {
     if (type.parMlTuile && parMlRive > 0) {
       if (type.cotes) {
-        add('Accessoires', `${type.nom} gauche ${tuile.nom}`, arrondiSup(lin.rivesG * parMlRive), 'u', `${fr(lin.rivesG)} ml × ${fr(parMlRive)} au ml`);
-        add('Accessoires', `${type.nom} droite ${tuile.nom}`, arrondiSup(lin.rivesD * parMlRive), 'u', `${fr(lin.rivesD)} ml × ${fr(parMlRive)} au ml`);
+        add('Accessoires', `${type.nom} gauche ${tuile.nom}`, arrondiSup(lin.rivesG * parMlRive), 'u', `${fr(lin.rivesG)} m × ${fr(parMlRive)} par m`);
+        add('Accessoires', `${type.nom} droite ${tuile.nom}`, arrondiSup(lin.rivesD * parMlRive), 'u', `${fr(lin.rivesD)} m × ${fr(parMlRive)} par m`);
       } else {
-        add('Accessoires', `${type.nom} ${tuile.nom}`, arrondiSup(mlRives * parMlRive), 'u', `${fr(mlRives)} ml × ${fr(parMlRive)} au ml`);
+        add('Accessoires', `${type.nom} ${tuile.nom}`, arrondiSup(mlRives * parMlRive), 'u', `${fr(mlRives)} m × ${fr(parMlRive)} par m`);
       }
     } else {
-      add('Accessoires', type.nom, r2(mlRives), 'ml', `gauche ${fr(lin.rivesG)} ml + droite ${fr(lin.rivesD)} ml`);
+      add('Accessoires', type.nom, r2(mlRives), 'm', `gauche ${fr(lin.rivesG)} m + droite ${fr(lin.rivesD)} m`);
     }
   }
   if (lin.faitage + lin.aretiers > 0) {
-    add('Accessoires', 'Closoir ventilé de faîtage', r2(lin.faitage + lin.aretiers), 'ml', 'faîtage + arêtiers');
+    add('Accessoires', 'Closoir ventilé de faîtage', r2(lin.faitage + lin.aretiers), 'm', 'faîtage + arêtiers');
   }
 
   const liteauxMl = somme('liteauxMl') * (1 + pertesLit / 100);
   const Lp = Number(reglages.liteauLongueur) || 4;
   const section = tuile.liteauSection || reglages.liteauSection || '27 × 40';
   add('Bois', `Liteaux ${section} mm, longueur ${fr(Lp)} m`, arrondiSup(liteauxMl / Lp), 'u',
-    `${rangs} rangs = ${rangs} lignes de liteau, ${fr(liteauxMl)} ml, + ${fr(pertesLit)} % de chutes`);
+    `${rangs} rangs = ${rangs} lignes de liteau, ${fr(liteauxMl)} m, + ${fr(pertesLit)} % de chutes`);
 
   if (reglages.contreLiteaux) {
     const cl = somme('contreLiteauxMl') * (1 + pertesLit / 100);
     add('Bois', `Contre-liteaux ${reglages.contreLiteauSection} mm, longueur ${fr(Lp)} m`, arrondiSup(cl / Lp), 'u',
-      `${fr(cl)} ml, un tous les ${fr(reglages.entraxeChevrons)} m`);
+      `${fr(cl)} m, un tous les ${fr(reglages.entraxeChevrons)} m`);
   }
   if (reglages.chevrons) {
     for (const d of detailPans) {
@@ -183,12 +183,6 @@ export function calculChantier(pans, tuile, lineaires, reglages, options = {}) {
     add('Écran', 'Écran de sous-toiture', arrondiSup(s / rouleau), arrondiSup(s / rouleau) > 1 ? 'rouleaux' : 'rouleau',
       `${fr(s)} m² avec ${fr(reglages.ecranRecouvrement)} % de recouvrement, rouleaux de ${fr(rouleau)} m²`);
   }
-
-  // ouvrages
-  const nbCheminees = Math.max(0, Math.round(Number(options.cheminees) || 0));
-  const nbVelux = Math.max(0, Math.round(Number(options.velux) || 0));
-  add('Ouvrages', 'Abergement de cheminée', nbCheminees, 'u', 'surface à déduire dans le pan');
-  add('Ouvrages', 'Fenêtre de toit (Velux) avec raccord', nbVelux, 'u', 'surface à déduire dans le pan');
 
   return {
     pans: detailPans,
