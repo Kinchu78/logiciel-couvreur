@@ -71,6 +71,13 @@
       <canvas id="loupe" class="loupe" width="240" height="240" hidden></canvas>
     </div>
     <div class="contenu">
+      <div class="rangee-boutons" id="outils-detection">
+        <button class="btn btn-principal" id="btn-detecter">✨ Trouver le toit</button>
+        <button class="btn" id="btn-autre-contour" hidden>Autre contour</button>
+        <button class="btn" id="btn-retirer-lucarne" hidden>✨ Enlever une lucarne</button>
+        <button class="btn btn-danger" id="btn-effacer-contour" hidden>Effacer le contour</button>
+      </div>
+      <p class="etat-detection" id="etat-detection" hidden></p>
       <div class="puces" id="puces-pans"></div>
       <p class="aide" id="aide-pans"></p>
       <div id="reglages-pan">
@@ -93,6 +100,7 @@
             <input id="pan-nom" type="text">
           </label>
         </div>
+        <label class="case"><input type="checkbox" id="pan-double"> Face identique de l'autre côté du toit (comptée 2 fois)</label>
         <div class="rangee-boutons">
           <button class="btn" id="btn-zone">+ Lucarne, cheminée ou Velux à ne pas couvrir</button>
           <button class="btn btn-danger" id="btn-suppr-zone" hidden>Supprimer ce contour</button>

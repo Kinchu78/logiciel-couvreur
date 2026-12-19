@@ -137,3 +137,6 @@ h3 { font-size: 1.05rem; margin: 1.4rem 0 .6rem; }
 
 .toast { position: fixed; left: 50%; bottom: calc(24px + env(safe-area-inset-bottom)); transform: translateX(-50%);
   background: var(--ardoise); color: #fff; padding: 10px 16px; border-radius: 10px; font-size: .9rem; z-index: 50; max-width: 90vw; text-align: center; }
+
+.etat-detection { background: #fff4e5; border: 1px solid #f3c98b; border-radius: 10px; padding: 10px; font-size: .9rem; margin: 0 0 10px; }
+.etat-detection.ok { background: #eaf6ee; border-color: #9fd3b0; }

@@ -29,3 +29,7 @@ cd app && python3 -m http.server 8080
 ## Mise en ligne
 
 `.github/workflows/pages.yml` publie `app/` sur GitHub Pages à chaque fusion dans `main`.
+
+## Détection automatique du toit
+
+`js/detection.js` et `js/detection-worker.js` : le modèle SlimSAM (`modele/slimsam/`, licence Apache 2.0, Xenova/slimsam-77-uniform sur Hugging Face) tourne sur le téléphone avec onnxruntime-web (`vendor/ort/`, licence MIT). À l'ouverture d'une photo, l'appli essaie plusieurs points dans le haut de l'image et garde le contour qui ressemble le plus à une face de toit (pas le ciel, pas la maison entière). Le couvreur peut toucher une autre face, changer de contour ou enlever une lucarne d'un toucher. Les 4 coins sont tirés du contour (enveloppe convexe réduite à 4 points).

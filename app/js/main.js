@@ -4,6 +4,7 @@ import { pointDansPolygone } from './geom.js';
 import { preparerRendu, composer } from './render.js';
 import * as store from './store.js';
 import { csvListe, texteListe, pdfChantier, partagerFichier } from './export.js';
+import * as detection from './detection.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -177,11 +178,13 @@ $('#ch-photo').addEventListener('change', async (e) => {
     if (ch.pans.length && photo && !confirm('Remplacer la photo ? Les pans placés seront à replacer.')) return;
     photo = c;
     ch.photo = await versBlob(c);
+    ch.photoId = nouvelId();
+    detectionAuto = true;
     const v = document.createElement('canvas');
     v.width = 160; v.height = Math.round(160 * c.height / c.width);
     v.getContext('2d').drawImage(c, 0, 0, v.width, v.height);
     ch.vignette = v.toDataURL('image/jpeg', 0.7);
-    for (const p of ch.pans) { p.coins = null; p.exclusions = []; }
+    for (const p of ch.pans) { p.coins = null; p.exclusions = []; p.masque = null; }
     calques = null;
     sauver();
     majApercuPhoto();
@@ -229,6 +232,11 @@ function ouvrirPans() {
   zoneActive = -1;
   dimensionnerEditeur();
   majPanneauPan();
+  if (detectionAuto) {
+    detectionAuto = false;
+    // premier essai sans toucher : le toit est le plus souvent en haut, au milieu
+    detecterToit(photo.width * 0.5, photo.height * 0.38, true);
+  }
 }
 
 function dimensionnerEditeur() {
@@ -265,9 +273,17 @@ function dessinerEditeur() {
   ch.pans.forEach((p, i) => {
     if (!p.coins) return;
     const coul = COULEURS[i % COULEURS.length];
-    tracePoly(ctx, p.coins);
-    ctx.fillStyle = coul + (i === panActif ? '55' : '30');
-    ctx.fill();
+    const teinte = p.masque && masqueTeinte(p.masque, coul);
+    if (teinte) {
+      ctx.globalAlpha = i === panActif ? 0.5 : 0.32;
+      ctx.drawImage(teinte, 0, 0, photo.width, photo.height);
+      ctx.globalAlpha = 1;
+      tracePoly(ctx, p.coins);
+    } else {
+      tracePoly(ctx, p.coins);
+      ctx.fillStyle = coul + (i === panActif ? '55' : '30');
+      ctx.fill();
+    }
     ctx.lineWidth = lw * (i === panActif ? 1.5 : 1);
     ctx.strokeStyle = coul;
     ctx.stroke();
@@ -318,6 +334,8 @@ function pointPhoto(ev) {
 
 editeur.addEventListener('pointerdown', (ev) => {
   const [x, y] = pointPhoto(ev);
+  if (modeTouche === 'toit') { modeTouche = null; detecterToit(x, y); return; }
+  if (modeTouche === 'lucarne') { modeTouche = null; enleverLucarne(x, y); return; }
   const seuil = 26 / echelle;
   const p = ch.pans[panActif];
   const proche = (pts) => {
@@ -416,6 +434,8 @@ function majPanneauPan() {
   ajout.className = 'puce ajout'; ajout.textContent = '+ Pan';
   ajout.onclick = () => {
     ch.pans.push(nouveauPan()); panActif = ch.pans.length - 1; zoneActive = -1; calques = null; sauver(); majPanneauPan();
+    modeTouche = 'toit';
+    etatDetection('Touchez la nouvelle face du toit sur la photo (ou placez les coins à la main).');
   };
   puces.appendChild(ajout);
 
@@ -428,7 +448,11 @@ function majPanneauPan() {
   $('#pan-rampant').value = fmt(p.rampant);
   $('#pan-nom').value = p.nom || '';
   $('#champ-largeur-haut').hidden = p.forme !== 'trapeze';
+  $('#pan-double').checked = !!p.double;
   $('#btn-suppr-zone').hidden = zoneActive < 0;
+  $('#btn-autre-contour').hidden = !(p.masque && contours.panId === p.id && contours.liste.length > 1);
+  $('#btn-retirer-lucarne').hidden = !p.masque;
+  $('#btn-effacer-contour').hidden = !p.masque;
   $('#aide-pans').innerHTML = p.forme === 'triangle'
     ? 'Placez <b>1</b> sur la pointe de la croupe, <b>2</b> et <b>3</b> aux coins du bas, côté gouttière (droite, gauche). Une loupe aide à viser.'
     : 'Placez <b>1</b> et <b>2</b> aux coins du haut, au faîtage (gauche, droite), <b>3</b> et <b>4</b> aux coins du bas, côté gouttière (droite, gauche). Une loupe aide à viser.';
@@ -459,6 +483,7 @@ $('#pan-nom').addEventListener('input', (e) => {
   const puce = $$('#puces-pans .puce')[panActif]; if (puce) puce.textContent = e.target.value || `Face ${panActif + 1}`;
   dessinerEditeur();
 });
+$('#pan-double').addEventListener('change', (e) => { ch.pans[panActif].double = e.target.checked; sauver(); });
 $('#btn-zone').addEventListener('click', () => {
   const p = ch.pans[panActif];
   const [cx, cy] = centre(p.coins);
@@ -478,6 +503,199 @@ $('#btn-suppr-pan').addEventListener('click', () => {
   ch.pans.splice(panActif, 1); panActif = Math.max(0, panActif - 1); calques = null; sauver();
   if (!ch.pans.length) ch.pans.push(nouveauPan());
   majPanneauPan();
+});
+
+// ---------- détection automatique du toit ----------
+let detectionAuto = false;
+let modeTouche = null; // 'toit' | 'lucarne' : le prochain toucher sur la photo lance la détection
+let contours = { panId: null, liste: [], index: 0 };
+const teintes = new Map();
+
+function masqueTeinte(url, coul) {
+  const cle = coul + url.length + url.slice(-40);
+  if (teintes.has(cle)) return teintes.get(cle);
+  teintes.set(cle, null);
+  const img = new Image();
+  img.onload = () => {
+    const c = document.createElement('canvas');
+    c.width = photo.width; c.height = photo.height;
+    const cx = c.getContext('2d');
+    cx.drawImage(img, 0, 0, c.width, c.height);
+    cx.globalCompositeOperation = 'source-in';
+    cx.fillStyle = coul; cx.fillRect(0, 0, c.width, c.height);
+    teintes.set(cle, c);
+    if (teintes.size > 40) teintes.delete(teintes.keys().next().value);
+    if (etape === 'pans') dessinerEditeur();
+  };
+  img.src = url;
+  return null;
+}
+
+function etatDetection(txt, ok = false) {
+  const e = $('#etat-detection');
+  e.hidden = !txt; e.textContent = txt || ''; e.classList.toggle('ok', ok);
+}
+
+let detectionEnCours = false;
+async function analyserPhoto() {
+  etatDetection('Analyse de la photo… (quelques secondes la première fois)');
+  await detection.analyser(photo, ch.photoId || `${ch.id}-${photo.width}x${photo.height}`);
+}
+
+async function detecterToit(x, y, auto = false) {
+  if (detectionEnCours) return;
+  detectionEnCours = true;
+  try {
+    await analyserPhoto();
+    const W = photo.width, H = photo.height, total = W * H;
+    // touche le haut de la photo (ciel) ou une grande partie du bas (sol, façade) : pas un toit
+    const bords = (m) => {
+      let haut = 0, bas = 0;
+      for (let i = 0; i < W; i++) { haut += m[i]; bas += m[(H - 1) * W + i]; }
+      return { haut: haut / W, bas: bas / W };
+    };
+    // part de ciel bleu et de blanc/gris très clair (ciel couvert, façade) dans le contour
+    const pix = photo.getContext('2d').getImageData(0, 0, W, H).data;
+    const couleurs = (m) => {
+      let n = 0, ciel = 0, blanc = 0;
+      for (let i = 0; i < W * H; i += 7) {
+        if (!m[i]) continue;
+        const r = pix[i * 4], g = pix[i * 4 + 1], bl = pix[i * 4 + 2];
+        const mx = Math.max(r, g, bl), mn = Math.min(r, g, bl);
+        n++;
+        if (bl > r + 25 && bl >= g) ciel++;
+        else if (mx > 200 && mx - mn < 40) blanc++;
+      }
+      return { ciel: ciel / (n || 1), blanc: blanc / (n || 1) };
+    };
+    const candidats = async (px, py) => {
+      const props = await detection.segmenter(photo, [[px, py, 1]]);
+      const l = [];
+      for (const pr of props) {
+        const m = detection.nettoyer(pr.masque, W, H, px, py);
+        if (!m) continue;
+        const a = detection.aire(m);
+        if (a < total * 0.01 || a > total * 0.85) continue;
+        if (l.some((c) => Math.abs(c.aire - a) < a * 0.02)) continue;
+        const b = bords(m);
+        const c = couleurs(m);
+        l.push({ masque: m, aire: a, score: pr.score,
+          plausible: b.haut < 0.05 && b.bas < 0.3 && c.ciel < 0.25 && c.blanc < 0.25 && a > total * 0.03 && a < total * 0.5 });
+      }
+      return l;
+    };
+    let liste;
+    if (auto) {
+      // plusieurs essais dans le haut de la photo, on garde le contour qui ressemble le plus à un toit
+      let meilleur = null;
+      for (const [fx, fy] of [[0.5, 0.38], [0.5, 0.3], [0.5, 0.48], [0.35, 0.4], [0.65, 0.4], [0.5, 0.22]]) {
+        const l = await candidats(W * fx, H * fy);
+        for (const c of l) {
+          if (!c.plausible) continue;
+          // une face de toit plutôt qu'une maison entière : les grands contours sont pénalisés
+          const note = c.score - 1.5 * (c.aire / total);
+          if (!meilleur || note > meilleur.note) meilleur = { note, liste: l.filter((d) => d.plausible), c };
+        }
+      }
+      liste = meilleur ? meilleur.liste : [];
+      if (meilleur) liste.sort((a, b) => a.aire - b.aire), liste.choisi = liste.indexOf(meilleur.c);
+    } else {
+      liste = await candidats(x, y);
+    }
+    if (!liste.length) {
+      etatDetection(auto ? 'Touchez le toit sur la photo pour le trouver.' : 'Rien trouvé à cet endroit. Touchez le milieu de la face du toit, ou placez les coins à la main.');
+      if (auto) modeTouche = 'toit';
+      return;
+    }
+    let index = liste.choisi;
+    if (index == null || index < 0) {
+      liste.sort((a, b) => a.aire - b.aire);
+      // par défaut : le plus petit contour qui fait au moins 3 % de la photo (la face du toit, pas toute la maison)
+      index = liste.findIndex((l) => l.aire > total * 0.03);
+      if (index < 0) index = 0;
+    }
+    const pan = ch.pans[panActif];
+    contours = { panId: pan.id, liste, index };
+    appliquerContour(pan);
+    etatDetection(auto
+      ? 'Toit trouvé automatiquement. Si ce n\'est pas la bonne face, touchez « Trouver le toit » puis la face. Vous pouvez ajuster les coins.'
+      : 'Face trouvée. Ajustez les coins si besoin, ou essayez « Autre contour ».', true);
+  } catch (e) {
+    console.error(e);
+    etatDetection('La détection automatique ne marche pas sur ce téléphone. Placez les coins à la main.');
+  } finally {
+    detectionEnCours = false;
+  }
+}
+
+function appliquerContour(pan) {
+  const W = photo.width, H = photo.height;
+  const c = contours.liste[contours.index];
+  pan.masque = detection.masqueVersDataURL(c.masque, W, H);
+  const geo = detection.coinsDepuisMasque(c.masque, W, H);
+  if (geo) { pan.forme = geo.forme; pan.coins = geo.coins; }
+  if (pan.forme === 'trapeze' && !num(pan.largeurHaut) && num(pan.largeurBas)) pan.largeurHaut = Math.round(num(pan.largeurBas) * 50) / 100;
+  calques = null; sauver(); majPanneauPan();
+}
+
+async function enleverLucarne(x, y) {
+  const pan = ch.pans[panActif];
+  if (!pan.masque || detectionEnCours) return;
+  detectionEnCours = true;
+  try {
+    await analyserPhoto();
+    const W = photo.width, H = photo.height;
+    const masquePan = await detection.dataURLVersMasque(pan.masque, W, H);
+    const airePan = detection.aire(masquePan);
+    const props = await detection.segmenter(photo, [[x, y, 1]]);
+    let choix = null;
+    for (const pr of props) {
+      const m = detection.nettoyer(pr.masque, W, H, x, y);
+      if (!m) continue;
+      const a = detection.aire(m);
+      if (a < W * H * 0.0005 || a > airePan * 0.35) continue;
+      if (!choix || a > choix.aire) choix = { masque: m, aire: a };
+    }
+    if (!choix) { etatDetection('Lucarne non trouvée. Touchez-la au milieu, ou ajoutez-la à la main avec « + Lucarne, cheminée ou Velux ».'); return; }
+    // on retire la lucarne, un peu élargie pour ne pas laisser de liseré
+    const m = choix.masque, R = Math.max(2, Math.round(Math.max(W, H) / 400));
+    for (let yy = 0; yy < H; yy++) for (let xx = 0; xx < W; xx++) {
+      if (!m[yy * W + xx]) continue;
+      for (let dy = -R; dy <= R; dy += R) for (let dx = -R; dx <= R; dx += R) {
+        const X = xx + dx, Y = yy + dy;
+        if (X >= 0 && Y >= 0 && X < W && Y < H) masquePan[Y * W + X] = 0;
+      }
+    }
+    pan.masque = detection.masqueVersDataURL(masquePan, W, H);
+    calques = null; sauver(); majPanneauPan();
+    etatDetection('Lucarne enlevée : elle ne sera pas recouverte.', true);
+  } catch (e) {
+    console.error(e);
+    etatDetection('Impossible d\'enlever la lucarne automatiquement. Ajoutez-la à la main.');
+  } finally {
+    detectionEnCours = false;
+  }
+}
+
+$('#btn-detecter').addEventListener('click', () => {
+  modeTouche = 'toit';
+  etatDetection('Touchez le milieu de la face du toit sur la photo.');
+});
+$('#btn-retirer-lucarne').addEventListener('click', () => {
+  modeTouche = 'lucarne';
+  etatDetection('Touchez la lucarne (ou la cheminée, le Velux) sur la photo.');
+});
+$('#btn-autre-contour').addEventListener('click', () => {
+  const pan = ch.pans[panActif];
+  if (contours.panId !== pan.id || contours.liste.length < 2) return;
+  contours.index = (contours.index + 1) % contours.liste.length;
+  appliquerContour(pan);
+  etatDetection(`Contour ${contours.index + 1} sur ${contours.liste.length}.`, true);
+});
+$('#btn-effacer-contour').addEventListener('click', () => {
+  const pan = ch.pans[panActif];
+  pan.masque = null; calques = null; sauver(); majPanneauPan();
+  etatDetection('Contour effacé : la face suit maintenant les coins placés à la main.');
 });
 
 // ---------- étape 3 : tuile et rendu ----------
@@ -533,7 +751,7 @@ function ouvrirTuile() {
 
 function cleRendu() {
   const t = tuileCourante();
-  return JSON.stringify([ch.id, ch.colorisId, t.pureau, t.largeurUtile, photo.width, ch.pans.map((p) => [p.id, p.forme, p.coins, p.largeurBas, p.largeurHaut, p.rampant, p.exclusions, p.faitage])]);
+  return JSON.stringify([ch.id, ch.colorisId, t.pureau, t.largeurUtile, photo.width, ch.pans.map((p) => [p.id, p.forme, p.coins, p.largeurBas, p.largeurHaut, p.rampant, p.exclusions, p.faitage, p.masque ? p.masque.length + p.masque.slice(-60) : 0])]);
 }
 
 const pansRendables = () => ch.pans.filter((p) => p.coins && panValide(p)).map((p) => ({ ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant) }));
@@ -742,10 +960,14 @@ function construirePansMetre() {
         <label class="champ">Rampant (m)<input data-k="rampant" type="text" inputmode="decimal"></label>
         <label class="champ">À déduire (m²)<input data-k="deduction" type="text" inputmode="decimal"></label>
       </div>
+      <label class="case"><input type="checkbox" data-double> Face identique de l'autre côté (×2)</label>
       <div class="resume"></div>`;
     $('b', d).textContent = p.nom || `Face ${i + 1}`;
     $('[data-k=forme]', d).value = p.forme;
-    $$('input', d).forEach((inp) => {
+    const dbl = $('[data-double]', d);
+    dbl.checked = !!p.double;
+    dbl.addEventListener('change', () => { p.double = dbl.checked; sauver(); majResultat(); });
+    $$('input[data-k]', d).forEach((inp) => {
       inp.value = fmt(p[inp.dataset.k]);
       inp.addEventListener('input', () => { p[inp.dataset.k] = num(inp.value) || ''; calques = null; sauver(); majResultat(); });
     });
@@ -778,7 +1000,7 @@ function majResultat() {
     const p = ch.pans[i];
     const pp = { ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant), deduction: num(p.deduction) };
     $('.resume', d).textContent = panValide(pp)
-      ? (() => { const r = calculPan(pp, t, reglages); return `${fmt(r.surface)} m² · ${r.rangs} rangées · ${r.tuilesBrut} tuiles · ${fmt(r.liteauxMl)} m de liteaux`; })()
+      ? (() => { const r = calculPan(pp, t, reglages); return `${fmt(r.surface)} m² · ${r.rangs} rangées · ${r.tuilesBrut} tuiles · ${fmt(r.liteauxMl)} m de liteaux${p.double ? " · compté 2 fois" : ""}`; })()
       : 'Saisissez la largeur à l\'égout et le rampant.';
   });
   const zone = $('#m-resultat');

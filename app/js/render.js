@@ -7,7 +7,7 @@
 
 import { transformPan, inverse, appliquer } from './geom.js';
 
-const MARGE = 0.6; // m de couverture en plus autour du pan
+const MARGE = 1.2; // m de couverture en plus autour du pan
 
 function rng(seed) {
   let a = seed >>> 0;
@@ -207,10 +207,18 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
     const mc = document.createElement('canvas');
     mc.width = W; mc.height = H;
     const mx = mc.getContext('2d');
-    mx.fillStyle = '#fff';
-    mx.beginPath();
-    pan.coins.forEach(([x, y], i) => (i ? mx.lineTo(x, y) : mx.moveTo(x, y)));
-    mx.closePath(); mx.fill();
+    if (pan.masque) {
+      // contour trouvé par la détection automatique
+      const im = new Image();
+      im.src = pan.masque;
+      await im.decode();
+      mx.drawImage(im, 0, 0, W, H);
+    } else {
+      mx.fillStyle = '#fff';
+      mx.beginPath();
+      pan.coins.forEach(([x, y], i) => (i ? mx.lineTo(x, y) : mx.moveTo(x, y)));
+      mx.closePath(); mx.fill();
+    }
     mx.globalCompositeOperation = 'destination-out';
     for (const ex of pan.exclusions || []) {
       mx.beginPath();
@@ -219,7 +227,8 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
     }
     const md = mx.getImageData(0, 0, W, H).data;
     let x0 = W, y0 = H, x1 = 0, y1 = 0;
-    for (const [x, y] of pan.coins) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
+    if (pan.masque) { x0 = 0; y0 = 0; x1 = W - 1; y1 = H - 1; }
+    else for (const [x, y] of pan.coins) { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); }
     x0 = Math.max(0, Math.floor(x0) - 1); y0 = Math.max(0, Math.floor(y0) - 1);
     x1 = Math.min(W - 1, Math.ceil(x1) + 1); y1 = Math.min(H - 1, Math.ceil(y1) + 1);
 
@@ -267,6 +276,12 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
     let n = 0;
     for (let i = 0; i < W * H; i++) if (panIdx[i] === p) { mk[i] = 1; n++; }
     if (!n) continue;
+    // les pixels très sombres ou très clairs (joues de lucarne, mousse, reflets) ne comptent pas
+    // dans la lumière du toit : on garde les dégradés, pas les taches
+    const echL = [];
+    for (let i = 0; i < W * H; i += 5) if (mk[i]) echL.push(L[i]);
+    const medL = mediane(echL) || 1;
+    for (let i = 0; i < W * H; i++) if (mk[i] && (L[i] < medL * 0.55 || L[i] > medL * 1.7)) mk[i] = 0;
     const Lm = new Float32Array(W * H);
     for (let i = 0; i < W * H; i++) Lm[i] = L[i] * mk[i];
     const num = flou(Lm, W, H, sigma), den = flou(mk, W, H, sigma);
