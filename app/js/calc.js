@@ -56,9 +56,9 @@ export function calculPan(pan, tuile, reglages) {
   const densite = 1 / (p * lu);
   tuilesBrut = Math.max(0, tuilesBrut - Math.floor(deduction * densite));
 
-  // une ligne de liteau par rang + une au faîtage
+  // une longueur de liteau par rang (30 rangs = 30 longueurs de liteau)
   let liteauxMl = 0;
-  for (let j = 0; j <= rangs; j++) liteauxMl += largeurA(pan, Math.min(j * p, R));
+  for (let j = 0; j < rangs; j++) liteauxMl += largeurA(pan, Math.min(j * p, R));
   liteauxMl = Math.max(0, liteauxMl - deduction / p);
 
   // contre-liteaux et chevrons : une ligne tous les "entraxe" mètres
@@ -84,19 +84,29 @@ export function calculPan(pan, tuile, reglages) {
 const ACCESSOIRES = [
   { cle: 'faitage', acc: 'faitiere', nom: 'Faîtières' },
   { cle: 'aretiers', acc: 'aretier', nom: 'Arêtiers' },
-  { cle: 'rives', acc: 'rive', nom: 'Tuiles de rive' },
   { cle: 'egout', acc: 'egout', nom: "Tuiles courtes d'égout (doublis)" },
   { cle: 'noues', acc: 'noue', nom: 'Tuiles de noue' },
 ];
 
 // Calcul complet du chantier
 // tuile : { nom, coloris, famille, pureau (cm), largeurUtile (cm), accessoires }
-// lineaires : { faitage, aretiers, noues, rives, egout } en mètres
-export function calculChantier(pans, tuile, lineaires, reglages) {
+// lineaires : { faitage, aretiers, noues, rivesG, rivesD, egout } en mètres
+// options : { typeRive, cheminees, velux }
+export const TYPES_RIVE = {
+  rabat: { nom: 'Rive à rabat', parMlTuile: true, cotes: true },
+  universelle: { nom: 'Rive universelle', parMlTuile: true },
+  normande: { nom: 'Rive normande', parMlTuile: false },
+  astragale: { nom: 'Rive astragale', parMlTuile: false },
+};
+
+export function calculChantier(pans, tuile, lineaires, reglages, options = {}) {
   const valides = pans.filter(panValide);
   const detailPans = valides.map((pan) => calculPan(pan, tuile, reglages));
   const lin = {};
-  for (const k of ['faitage', 'aretiers', 'noues', 'rives', 'egout']) lin[k] = Math.max(0, Number(lineaires?.[k]) || 0);
+  for (const k of ['faitage', 'aretiers', 'noues', 'rivesG', 'rivesD', 'egout']) lin[k] = Math.max(0, Number(lineaires?.[k]) || 0);
+  // anciens chantiers : une seule longueur de rives, partagée moitié gauche / moitié droite
+  const ancien = Math.max(0, Number(lineaires?.rives) || 0);
+  if (ancien && !lin.rivesG && !lin.rivesD) { lin.rivesG = ancien / 2; lin.rivesD = ancien / 2; }
 
   const complexe = lin.aretiers > 0 || lin.noues > 0;
   const pertes = Number(complexe ? reglages.pertesTuilesComplexe : reglages.pertesTuiles) || 0;
@@ -130,14 +140,31 @@ export function calculChantier(pans, tuile, lineaires, reglages) {
       add('Accessoires', "Closoir / grille d'égout", r2(ml), 'ml', '');
     }
   }
+  // rives
+  const type = TYPES_RIVE[options.typeRive] || TYPES_RIVE.rabat;
+  const parMlRive = Number(tuile.accessoires?.rive) || 0;
+  const mlRives = lin.rivesG + lin.rivesD;
+  if (mlRives > 0) {
+    if (type.parMlTuile && parMlRive > 0) {
+      if (type.cotes) {
+        add('Accessoires', `${type.nom} gauche ${tuile.nom}`, arrondiSup(lin.rivesG * parMlRive), 'u', `${fr(lin.rivesG)} ml × ${fr(parMlRive)} au ml`);
+        add('Accessoires', `${type.nom} droite ${tuile.nom}`, arrondiSup(lin.rivesD * parMlRive), 'u', `${fr(lin.rivesD)} ml × ${fr(parMlRive)} au ml`);
+      } else {
+        add('Accessoires', `${type.nom} ${tuile.nom}`, arrondiSup(mlRives * parMlRive), 'u', `${fr(mlRives)} ml × ${fr(parMlRive)} au ml`);
+      }
+    } else {
+      add('Accessoires', type.nom, r2(mlRives), 'ml', `gauche ${fr(lin.rivesG)} ml + droite ${fr(lin.rivesD)} ml`);
+    }
+  }
   if (lin.faitage + lin.aretiers > 0) {
     add('Accessoires', 'Closoir ventilé de faîtage', r2(lin.faitage + lin.aretiers), 'ml', 'faîtage + arêtiers');
   }
 
   const liteauxMl = somme('liteauxMl') * (1 + pertesLit / 100);
   const Lp = Number(reglages.liteauLongueur) || 4;
-  add('Bois', `Liteaux ${reglages.liteauSection} mm, longueur ${fr(Lp)} m`, arrondiSup(liteauxMl / Lp), 'u',
-    `${fr(liteauxMl)} ml, + ${fr(pertesLit)} % de chutes`);
+  const section = tuile.liteauSection || reglages.liteauSection || '27 × 40';
+  add('Bois', `Liteaux ${section} mm, longueur ${fr(Lp)} m`, arrondiSup(liteauxMl / Lp), 'u',
+    `${rangs} rangs = ${rangs} lignes de liteau, ${fr(liteauxMl)} ml, + ${fr(pertesLit)} % de chutes`);
 
   if (reglages.contreLiteaux) {
     const cl = somme('contreLiteauxMl') * (1 + pertesLit / 100);
@@ -156,6 +183,12 @@ export function calculChantier(pans, tuile, lineaires, reglages) {
     add('Écran', 'Écran de sous-toiture', arrondiSup(s / rouleau), arrondiSup(s / rouleau) > 1 ? 'rouleaux' : 'rouleau',
       `${fr(s)} m² avec ${fr(reglages.ecranRecouvrement)} % de recouvrement, rouleaux de ${fr(rouleau)} m²`);
   }
+
+  // ouvrages
+  const nbCheminees = Math.max(0, Math.round(Number(options.cheminees) || 0));
+  const nbVelux = Math.max(0, Math.round(Number(options.velux) || 0));
+  add('Ouvrages', 'Abergement de cheminée', nbCheminees, 'u', 'surface à déduire dans le pan');
+  add('Ouvrages', 'Fenêtre de toit (Velux) avec raccord', nbVelux, 'u', 'surface à déduire dans le pan');
 
   return {
     pans: detailPans,

@@ -4,6 +4,9 @@
 // largeurUtile : pureau latéral en cm
 // accessoires : nombre de pièces au mètre linéaire (fiche produit)
 
+// Section des liteaux selon le type de tuile (règle du couvreur)
+export const SECTION_LITEAU = { plate: '20 × 40', emboitement: '27 × 40', beton: '40 × 40' };
+
 export const MODELES = [
   {
     id: '1PO', nom: 'Pommard', marque: 'Terreal', famille: 'plate',
@@ -85,6 +88,8 @@ export const MODELES = [
   },
 ];
 
+for (const m of MODELES) m.liteauSection = SECTION_LITEAU[m.famille];
+
 export function modele(id) {
   return MODELES.find((m) => m.id === id) || MODELES[0];
 }
@@ -102,7 +107,7 @@ export const REGLAGES_DEFAUT = {
   pertesTuiles: 5, // % de casse et coupes
   pertesTuilesComplexe: 10, // % si noues ou arêtiers
   pertesLiteaux: 10, // % de chutes
-  liteauSection: '27 × 40',
+  liteauSection: '27 × 40', // repli si la tuile n'a pas de section
   liteauLongueur: 4, // m, longueur d'une botte / pièce
   contreLiteaux: true,
   contreLiteauSection: '27 × 27',

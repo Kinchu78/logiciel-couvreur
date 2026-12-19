@@ -86,7 +86,7 @@
           <label class="champ" id="champ-largeur-haut">Largeur au faîtage (m)
             <input id="pan-largeur-haut" type="text" inputmode="decimal" step="0.01" min="0">
           </label>
-          <label class="champ">Rampant (m)
+          <label class="champ">Rampant = hauteur (m)
             <input id="pan-rampant" type="text" inputmode="decimal" step="0.01" min="0">
           </label>
           <label class="champ">Nom du pan
@@ -156,9 +156,26 @@
       <label class="champ">Faîtage <input data-lin="faitage" type="text" inputmode="decimal" step="0.01" min="0"></label>
       <label class="champ">Arêtiers <input data-lin="aretiers" type="text" inputmode="decimal" step="0.01" min="0"></label>
       <label class="champ">Noues <input data-lin="noues" type="text" inputmode="decimal" step="0.01" min="0"></label>
-      <label class="champ">Rives <input data-lin="rives" type="text" inputmode="decimal" step="0.01" min="0"></label>
+      <label class="champ">Rives gauches <input data-lin="rivesG" type="text" inputmode="decimal" step="0.01" min="0"></label>
+      <label class="champ">Rives droites <input data-lin="rivesD" type="text" inputmode="decimal" step="0.01" min="0"></label>
       <label class="champ">Égout <input data-lin="egout" type="text" inputmode="decimal" step="0.01" min="0"></label>
     </div>
+
+    <label class="champ">Type de rive
+      <select id="m-type-rive">
+        <option value="rabat">Rive à rabat (gauche et droite)</option>
+        <option value="universelle">Rive universelle</option>
+        <option value="normande">Rive normande</option>
+        <option value="astragale">Rive astragale</option>
+      </select>
+    </label>
+
+    <h3>Cheminées et fenêtres de toit</h3>
+    <div class="grille-2">
+      <label class="champ">Cheminées (nombre) <input data-opt="cheminees" type="text" inputmode="numeric"></label>
+      <label class="champ">Velux (nombre) <input data-opt="velux" type="text" inputmode="numeric"></label>
+    </div>
+    <p class="aide">Pensez à déduire leur surface dans chaque pan (case « À déduire »).</p>
 
     <details class="bloc-details">
       <summary>Pièces au mètre de cette tuile</summary>
@@ -168,7 +185,9 @@
         <label class="champ">Rives / ml <input data-acc="rive" type="text" inputmode="decimal" step="0.1" min="0"></label>
         <label class="champ">Égout / ml <input data-acc="egout" type="text" inputmode="decimal" step="0.1" min="0"></label>
         <label class="champ">Noue / ml <input data-acc="noue" type="text" inputmode="decimal" step="0.1" min="0"></label>
+        <label class="champ">Section liteaux (mm) <input id="m-liteau-section" type="text"></label>
       </div>
+      <p class="aide">Liteaux : 27 × 40 pour la tuile mécanique, 20 × 40 pour la tuile plate, 40 × 40 pour la tuile béton.</p>
       <button class="btn" id="btn-reset-tuile">Revenir aux valeurs de la fiche</button>
     </details>
 
@@ -179,7 +198,6 @@
         <label class="champ">Pertes avec noues/arêtiers (%) <input data-reg="pertesTuilesComplexe" type="text" inputmode="decimal" min="0"></label>
         <label class="champ">Chutes de bois (%) <input data-reg="pertesLiteaux" type="text" inputmode="decimal" min="0"></label>
         <label class="champ">Longueur des liteaux (m) <input data-reg="liteauLongueur" type="text" inputmode="decimal" step="0.1" min="0"></label>
-        <label class="champ">Section liteaux (mm) <input data-reg="liteauSection" type="text"></label>
         <label class="champ">Entraxe chevrons (m) <input data-reg="entraxeChevrons" type="text" inputmode="decimal" step="0.01" min="0"></label>
       </div>
       <label class="case"><input type="checkbox" data-reg="contreLiteaux"> Contre-liteaux</label>

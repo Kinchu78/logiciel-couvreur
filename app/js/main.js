@@ -55,6 +55,7 @@ function tuileCourante() {
     pureau: num(ch?.pureau) || m.pureau,
     largeurUtile: num(perso.largeurUtile) || m.largeurUtile,
     accessoires: { ...m.accessoires, ...(perso.accessoires || {}) },
+    liteauSection: perso.liteauSection || m.liteauSection,
   };
 }
 
@@ -641,7 +642,14 @@ function ouvrirMetre() {
   sel.innerHTML = MODELES.map((m) => `<option value="${m.id}">${m.marque} ${m.nom}</option>`).join('');
   sel.value = ch.modeleId;
   remplirTuile();
+  // anciens chantiers : une seule longueur de rives
+  if (num(ch.lineaires?.rives) && !num(ch.lineaires?.rivesG) && !num(ch.lineaires?.rivesD)) {
+    const r = num(ch.lineaires.rives) / 2;
+    ch.lineaires = { ...ch.lineaires, rivesG: r, rivesD: r, rives: '' };
+  }
   $$('[data-lin]').forEach((i) => (i.value = fmt(ch.lineaires?.[i.dataset.lin] ?? '')));
+  $$('[data-opt]').forEach((i) => (i.value = fmt(ch.options?.[i.dataset.opt] ?? '')));
+  $('#m-type-rive').value = ch.options?.typeRive || 'rabat';
   $$('[data-reg]').forEach((i) => {
     const v = reglages[i.dataset.reg];
     if (i.type === 'checkbox') i.checked = !!v; else i.value = typeof v === 'number' ? fmt(v) : v;
@@ -657,6 +665,7 @@ function remplirTuile() {
   $('#m-largeur-utile').value = fmt(t.largeurUtile);
   $('#liste-pureaux').innerHTML = m.pureauOptions.map((p) => `<option value="${fmt(p)}">`).join('');
   $$('[data-acc]').forEach((i) => (i.value = fmt(t.accessoires[i.dataset.acc])));
+  $('#m-liteau-section').value = t.liteauSection;
   const parM2 = m.parM2?.[t.pureau];
   const plage = `pureau ${fmt(m.pureauMin)} à ${fmt(m.pureauMax)} cm`;
   const dens = Math.round(10000 / (t.pureau * t.largeurUtile) * 10) / 10;
@@ -700,6 +709,17 @@ $('#btn-reset-tuile').addEventListener('click', () => {
   ch.pureau = modele(ch.modeleId).pureau; calques = null; sauver();
   remplirTuile(); majResultat();
 });
+$('#m-liteau-section').addEventListener('input', (e) => {
+  const id = ch.modeleId;
+  tuilesPerso[id] = { ...(tuilesPerso[id] || {}), liteauSection: e.target.value.trim() || undefined };
+  store.enregistrerTuilesPerso(tuilesPerso); majResultat();
+});
+$('#m-type-rive').addEventListener('change', (e) => {
+  ch.options = { ...(ch.options || {}), typeRive: e.target.value }; sauver(); majResultat();
+});
+$$('[data-opt]').forEach((i) => i.addEventListener('input', () => {
+  ch.options = { ...(ch.options || {}), [i.dataset.opt]: num(i.value) || '' }; sauver(); majResultat();
+}));
 $$('[data-lin]').forEach((i) => i.addEventListener('input', () => {
   ch.lineaires = { ...(ch.lineaires || {}), [i.dataset.lin]: num(i.value) || '' }; sauver(); majResultat();
 }));
@@ -722,7 +742,7 @@ function construirePansMetre() {
       <div class="grille-3">
         <label class="champ">Égout (m)<input data-k="largeurBas" type="text" inputmode="decimal"></label>
         <label class="champ" ${p.forme === 'trapeze' ? '' : 'hidden'}>Faîtage (m)<input data-k="largeurHaut" type="text" inputmode="decimal"></label>
-        <label class="champ">Rampant (m)<input data-k="rampant" type="text" inputmode="decimal"></label>
+        <label class="champ">Hauteur (m)<input data-k="rampant" type="text" inputmode="decimal"></label>
         <label class="champ">À déduire (m²)<input data-k="deduction" type="text" inputmode="decimal"></label>
       </div>
       <div class="resume"></div>`;
@@ -751,7 +771,7 @@ $('#m-ajout-pan').addEventListener('click', () => {
 
 function resultatCourant() {
   const pans = ch.pans.map((p) => ({ ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant), deduction: num(p.deduction) }));
-  return calculChantier(pans, tuileCourante(), ch.lineaires || {}, reglages);
+  return calculChantier(pans, tuileCourante(), ch.lineaires || {}, reglages, ch.options || {});
 }
 
 function majResultat() {
@@ -777,7 +797,7 @@ function majResultat() {
     html += `<tr><td>${echapper(l.designation)}<span class="detail">${echapper(l.detail)}</span></td><td class="q">${fmt(l.quantite)} ${l.unite}</td></tr>`;
   }
   html += '</tbody></table>';
-  if (!num(ch.lineaires?.faitage) && !num(ch.lineaires?.rives) && !num(ch.lineaires?.egout)) {
+  if (!num(ch.lineaires?.faitage) && !num(ch.lineaires?.rivesG) && !num(ch.lineaires?.rivesD) && !num(ch.lineaires?.egout)) {
     html += '<p class="aide">Ajoutez les longueurs de faîtage, rives et égout pour compter les accessoires.</p>';
   }
   zone.innerHTML = html;
