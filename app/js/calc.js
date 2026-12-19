@@ -101,7 +101,11 @@ export const TYPES_RIVE = {
 
 export function calculChantier(pans, tuile, lineaires, reglages, options = {}) {
   const valides = pans.filter(panValide);
-  const detailPans = valides.map((pan) => calculPan(pan, tuile, reglages));
+  // « face identique de l'autre côté » : la face compte deux fois, sans deuxième photo
+  const detailPans = valides.flatMap((pan) => {
+    const d = calculPan(pan, tuile, reglages);
+    return pan.double ? [d, { ...d, nom: `${d.nom} (côté opposé)` }] : [d];
+  });
   const lin = {};
   for (const k of ['faitage', 'aretiers', 'noues', 'rivesG', 'rivesD', 'egout']) lin[k] = Math.max(0, Number(lineaires?.[k]) || 0);
   // anciens chantiers : une seule longueur de rives, partagée moitié gauche / moitié droite
