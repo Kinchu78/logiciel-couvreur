@@ -1,4 +1,4 @@
-import { MODELES, modele, colorisParId, REGLAGES_DEFAUT } from './catalog.js';
+import { MODELES, modele, colorisParId, REGLAGES_DEFAUT, SOUVENT_POSEES } from './catalog.js';
 import { calculChantier, calculPan, panValide } from './calc.js';
 import { pointDansPolygone } from './geom.js';
 import { preparerRendu, composer } from './render.js';
@@ -702,35 +702,97 @@ $('#btn-effacer-contour').addEventListener('click', () => {
 let calques = null, calquesCle = '';
 const canvasAvant = $('#rendu-avant'), canvasApres = $('#rendu-apres');
 
-function construireCatalogue() {
-  const cat = $('#catalogue');
-  cat.innerHTML = '';
-  for (const m of MODELES) {
-    if (!m.coloris.length) continue;
-    const bloc = document.createElement('div');
-    bloc.className = 'modele';
-    bloc.innerHTML = `<h4>${m.marque} ${m.nom} <small>${m.description}</small></h4><div class="coloris-liste"></div>`;
-    for (const c of m.coloris) {
-      const b = document.createElement('button');
-      b.className = 'coloris' + (ch.colorisId === c.id ? ' actif' : '');
-      b.innerHTML = `<span class="pastille" style="background-image:url('textures/${c.id}.jpg')"></span>${c.nom}`;
-      b.onclick = () => choisirColoris(m, c);
-      $('.coloris-liste', bloc).appendChild(b);
-    }
-    cat.appendChild(bloc);
+let filtreFamille = 'toutes', recherche = '';
+const sansAccent = (t) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+function blocModele(m, ouvert) {
+  const bloc = document.createElement('details');
+  bloc.className = 'modele';
+  bloc.open = ouvert;
+  const apercu = m.coloris.slice(0, 5).map((c) => `<img src="textures/${c.id}.jpg" alt="" loading="lazy">`).join('');
+  bloc.innerHTML = `<summary><span class="titre-modele"><b>${m.nom}</b> <small>${m.marque}</small><br><small>${m.description}</small></span><span class="mini">${apercu}</span></summary><div class="coloris-liste"></div>`;
+  for (const c of m.coloris) {
+    const b = document.createElement('button');
+    b.className = 'coloris' + (ch.colorisId === c.id ? ' actif' : '');
+    b.innerHTML = `<img class="pastille" src="textures/${c.id}.jpg" alt="" loading="lazy">${c.nom}${c.approx ? ' <span class="approx" title="Aperçu approché">≈</span>' : ''}`;
+    b.onclick = () => choisirColoris(m, c, b);
+    $('.coloris-liste', bloc).appendChild(b);
   }
-  const autres = MODELES.filter((m) => !m.coloris.length).map((m) => m.nom).join(', ');
-  const p = document.createElement('p');
-  p.className = 'aide';
-  p.textContent = `Sans photo de rendu pour l'instant (calcul seulement) : ${autres}.`;
-  cat.appendChild(p);
+  return bloc;
 }
 
-function choisirColoris(m, c) {
+function construireCatalogue() {
+  const cat = $('#catalogue');
+  cat.innerHTML = `
+    <input type="search" id="cat-recherche" placeholder="Chercher : losangée, plate, Terreal, rouge…" value="">
+    <div class="filtres">${[['toutes', 'Toutes'], ['plate', 'Plates'], ['emboitement', 'À emboîtement']]
+      .map(([k, t]) => `<button data-famille="${k}" class="${filtreFamille === k ? 'actif' : ''}">${t}</button>`).join('')}</div>
+    <div id="cat-liste"></div>`;
+  const champ = $('#cat-recherche');
+  champ.value = recherche;
+  champ.addEventListener('input', () => { recherche = champ.value; remplirListeCatalogue(); });
+  $$('.filtres button', cat).forEach((b) => b.addEventListener('click', () => {
+    filtreFamille = b.dataset.famille;
+    $$('.filtres button', cat).forEach((x) => x.classList.toggle('actif', x === b));
+    remplirListeCatalogue();
+  }));
+  remplirListeCatalogue();
+}
+
+function remplirListeCatalogue() {
+  const liste = $('#cat-liste');
+  liste.innerHTML = '';
+  const mots = sansAccent(recherche).split(/\s+/).filter(Boolean);
+  const correspond = (m, c) => {
+    const t = sansAccent(`${m.nom} ${m.marque} ${m.famille === 'plate' ? 'plate' : 'emboitement mecanique'} ${c ? c.nom : m.coloris.map((x) => x.nom).join(' ')}`);
+    return mots.every((w) => t.includes(w));
+  };
+  const visibles = MODELES.filter((m) => m.coloris.length && (filtreFamille === 'toutes' || m.famille === filtreFamille) && correspond(m));
+  const actif = colorisParId(ch.colorisId)?.modele.id;
+  const titre = (t) => { const h = document.createElement('h3'); h.className = 'cat-titre'; h.textContent = t; liste.appendChild(h); };
+  if (!visibles.length) {
+    liste.innerHTML = '<p class="aide">Aucune tuile ne correspond. Essayez un autre mot.</p>';
+    return;
+  }
+  const filtre = mots.length > 0;
+  if (filtre) {
+    titre(`${visibles.length} modèle${visibles.length > 1 ? 's' : ''}`);
+    for (const m of visibles) {
+      const b = blocModele(m, true);
+      // dans un modèle trouvé par son nom on garde tous les coloris, sinon seulement ceux qui correspondent
+      if (!mots.every((w) => sansAccent(`${m.nom} ${m.marque} ${m.famille === 'plate' ? 'plate' : 'emboitement mecanique'}`).includes(w))) {
+        $$('.coloris', b).forEach((x, i) => { if (!correspond(m, m.coloris[i])) x.hidden = true; });
+      }
+      liste.appendChild(b);
+    }
+  } else {
+    const souvent = SOUVENT_POSEES.map((id) => visibles.find((m) => m.id === id)).filter(Boolean);
+    if (souvent.length) {
+      titre('Les plus posées');
+      for (const m of souvent) liste.appendChild(blocModele(m, m.id === actif));
+    }
+    for (const marque of [...new Set(visibles.map((m) => m.marque))].sort()) {
+      const ms = visibles.filter((m) => m.marque === marque && !SOUVENT_POSEES.includes(m.id));
+      if (!ms.length) continue;
+      titre(marque);
+      for (const m of ms) liste.appendChild(blocModele(m, m.id === actif));
+    }
+  }
+  const p = document.createElement('p');
+  p.className = 'aide';
+  const autres = MODELES.filter((m) => !m.coloris.length).map((m) => m.nom).join(', ');
+  p.innerHTML = `≈ : aperçu approché, fait avec le motif d'un coloris voisin (ou d'une tuile proche) remis à la bonne couleur.<br>`
+    + `Sans photo de rendu (calcul seulement, dans le Métré) : ${autres}.<br>`
+    + `Photos et fiches : Terreal, Koramic et Aléonard (wienerberger.fr), modèles vendus dans les Yvelines et le Val-d'Oise.`;
+  liste.appendChild(p);
+}
+
+function choisirColoris(m, c, bouton) {
   if (ch.modeleId !== m.id) { ch.modeleId = m.id; ch.pureau = m.pureau; }
   ch.colorisId = c.id;
   sauver();
-  construireCatalogue();
+  $$('#catalogue .coloris').forEach((x) => x.classList.remove('actif'));
+  bouton?.classList.add('actif');
   lancerRendu();
 }
 
@@ -854,7 +916,8 @@ $('#btn-img-duo').addEventListener('click', async () => {
 // ---------- étape 4 : métré ----------
 function ouvrirMetre() {
   const sel = $('#m-modele');
-  sel.innerHTML = MODELES.map((m) => `<option value="${m.id}">${m.marque} ${m.nom}</option>`).join('');
+  sel.innerHTML = [...new Set(MODELES.map((m) => m.marque))].sort().map((mq) => `<optgroup label="${mq}">${
+    MODELES.filter((m) => m.marque === mq).sort((a, b) => a.nom.localeCompare(b.nom)).map((m) => `<option value="${m.id}">${m.nom}</option>`).join('')}</optgroup>`).join('');
   sel.value = ch.modeleId;
   remplirTuile();
   // anciens chantiers : une seule longueur de rives

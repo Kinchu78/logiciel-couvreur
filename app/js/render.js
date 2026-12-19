@@ -79,15 +79,21 @@ function construireCouverture(pan, tuile, tex, ppm, seed) {
   const yEgout = (Number(pan.rampant) + MARGE) * ppm;
   const nHaut = Math.ceil(yEgout / pu) + 1;
   const nBas = Math.ceil((Hh - yEgout) / pu) + 1;
+  // plate : rangs décalés au hasard, morceaux de rangs mélangés ;
+  // emboîtement : joints alignés (droit) ou décalés d'une demi-tuile (croisé), rangs entiers de la photo
+  const mode = tex.mode || 'plate';
+  const x0 = -rand() * tw;
   for (let r = -nBas; r < nHaut; r++) {
     const y1 = yEgout - r * pu;
     const y0 = y1 - pu;
-    let x = -((((r % 2) + 2) % 2) * 0.5 + rand()) * tw;
+    const impair = ((r % 2) + 2) % 2;
+    let x = mode === 'plate' ? -(impair * 0.5 + rand()) * tw
+      : mode === 'croise' ? x0 - impair * 0.5 * tw : x0;
     while (x < W) {
       const row = rows[Math.floor(rand() * rows.length)];
       const j = row.joints;
-      const k0 = Math.floor(rand() * (j.length - 1));
-      const k1 = k0 + 1 + Math.floor(rand() * (j.length - 1 - k0));
+      const k0 = mode === 'plate' ? Math.floor(rand() * (j.length - 1)) : 0;
+      const k1 = mode === 'plate' ? k0 + 1 + Math.floor(rand() * (j.length - 1 - k0)) : j.length - 1;
       const segW = j[k1] - j[k0];
       const dw = segW * sx;
       ctx.drawImage(tex.img, j[k0], row.y0, segW, row.y1 - row.y0, x, y0, dw + 0.5, pu + 0.5);
