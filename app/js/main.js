@@ -737,7 +737,7 @@ function construirePansMetre() {
       <div class="ligne-titre"><b></b>
         <select data-k="forme"><option value="rectangle">Rectangle</option><option value="trapeze">Trapèze</option><option value="triangle">Croupe</option></select></div>
       <div class="grille-3">
-        <label class="champ">Largeur (m)<input data-k="largeurBas" type="text" inputmode="decimal"></label>
+        <label class="champ">Largeur à l'égout (m)<input data-k="largeurBas" type="text" inputmode="decimal"></label>
         <label class="champ" ${p.forme === 'trapeze' ? '' : 'hidden'}>Largeur en haut (m)<input data-k="largeurHaut" type="text" inputmode="decimal"></label>
         <label class="champ">Rampant (m)<input data-k="rampant" type="text" inputmode="decimal"></label>
         <label class="champ">À déduire (m²)<input data-k="deduction" type="text" inputmode="decimal"></label>
@@ -779,7 +779,7 @@ function majResultat() {
     const pp = { ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant), deduction: num(p.deduction) };
     $('.resume', d).textContent = panValide(pp)
       ? (() => { const r = calculPan(pp, t, reglages); return `${fmt(r.surface)} m² · ${r.rangs} rangées · ${r.tuilesBrut} tuiles · ${fmt(r.liteauxMl)} m de liteaux`; })()
-      : 'Saisissez la largeur et le rampant.';
+      : 'Saisissez la largeur à l\'égout et le rampant.';
   });
   const zone = $('#m-resultat');
   if (!(t.pureau > 0) || !(t.largeurUtile > 0)) { zone.innerHTML = '<p class="alerte">Pureau ou largeur utile manquant.</p>'; return; }
