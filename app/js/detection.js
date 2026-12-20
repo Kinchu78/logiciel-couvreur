@@ -989,6 +989,236 @@ async function affinerFaces(photo, faces, ev) {
     for (const z of zones(vide, W, H, 1)) if (z.pixels.length < N * 0.0002) for (const i of z.pixels) f.masque[i] = 1;
     f.aire = aire(f.masque);
   }
+  regrouperChantier(faces, gardees, lab, W, H, ev, basToit);
+}
+
+// 5. Toit en chantier (liteaux neufs visibles, tuiles empilées, échelle) : le relief de la photo serait celui
+// des liteaux, pas d'un toit. Ces faces seront rendues avec la nouvelle tuile dessinée rang par rang, et les
+// morceaux d'un même versant coupés par une lucarne ou une échelle sont regroupés pour que les rangs se suivent.
+// La pile de tuiles et l'échelle posées sur le toit sont recouvertes (elles ne seront plus là une fois le toit fait).
+function regrouperChantier(faces, gardees, lab, W, H, ev, basToit) {
+  const N = W * H;
+  const stats = gardees.map((f) => statsTuiles(lab, f.masque));
+  // liteaux neufs : un des deux amas de couleur de la face est jaune clair (bois frais), pas une brique orangée
+  const jaune = (st) => !!(st && st.amas && st.amas.some((a) => a.c[0] > 50 && a.c[2] > 33 && a.c[2] > 1.8 * Math.abs(a.c[1])));
+  gardees.forEach((f, k) => {
+    f.chantier = jaune(stats[k]);
+    if (globalThis.DEBUG_AFFINAGE) console.error('chantier ?', k, stats[k]?.amas ? stats[k].amas.map((a) => a.c.map((v) => v.toFixed(0)).join('/')).join(' ') : '-', f.chantier);
+  });
+  if (!gardees.some((f) => f.chantier)) return;
+  const e = faces.egout;
+  // bas d'une face posé sur l'égout : écart médian de son bord bas à la ligne d'égout
+  const surEgout = (f) => {
+    if (!e) return false;
+    const ecarts = [];
+    for (let x = 0; x < W; x += 4) {
+      let yb = -1;
+      for (let y = H - 1; y >= 0; y--) if (f.masque[y * W + x]) { yb = y; break; }
+      if (yb >= 0) ecarts.push(Math.abs(yb - (e.a * x + e.b)));
+    }
+    if (ecarts.length < 5) return false;
+    ecarts.sort((a, b) => a - b);
+    return ecarts[Math.floor(ecarts.length * 0.3)] < 0.03 * H;
+  };
+  const r = Math.max(3, Math.round(Math.max(W, H) * 0.01));
+  const groupes = [];
+  const pris = new Int16Array(gardees.length).fill(-1);
+  gardees.forEach((f0, k0) => {
+    if (!f0.chantier || pris[k0] >= 0) return;
+    const membres = [k0];
+    pris[k0] = groupes.length;
+    const union = Uint8Array.from(f0.masque);
+    let ajout = true;
+    while (ajout) {
+      ajout = false;
+      const pres = dilater(union, W, H, r);
+      gardees.forEach((f, k) => {
+        if (pris[k] >= 0) return;
+        const geo = coinsDepuisMasque(f.masque, W, H);
+        if (!geo || geo.forme === 'triangle') return;
+        let contact = 0;
+        for (let i = 0; i < N; i++) if (f.masque[i] && pres[i]) contact++;
+        if (contact < Math.sqrt(f.aire) * 0.5) return;
+        if (!f.chantier && !surEgout(f)) return;
+        if (!surEgout(f0) && !f.chantier) return;
+        membres.push(k); pris[k] = groupes.length; ajout = true;
+        for (let i = 0; i < N; i++) if (f.masque[i]) union[i] = 1;
+      });
+    }
+    groupes.push({ membres, union });
+  });
+  for (const [g, gr] of groupes.entries()) {
+    const { membres, union } = gr;
+    const principale = membres.reduce((p, k) => (gardees[k].aire > gardees[p].aire ? k : p), membres[0]);
+    const st = stats[principale];
+    // trous à recouvrir : entre deux morceaux (échelle) ou enfermés dans le versant (pile de tuiles),
+    // s'ils ressemblent aux tuiles ou aux liteaux ; une lucarne (enduit, vitre) reste un trou
+    const rf = Math.max(3, Math.round(Math.max(W, H) / 80));
+    const plein = dilater(union, W, H, rf);
+    const inv = new Uint8Array(N);
+    for (let i = 0; i < N; i++) inv[i] = plein[i] ? 0 : 1;
+    const ferme = dilater(inv, W, H, rf);
+    const dehors = new Uint8Array(N);
+    for (let i = 0; i < N; i++) dehors[i] = ferme[i] ? 1 : 0;
+    // enfermé : partie de « dehors » qui ne touche pas le bord de l'image
+    for (const z of zones(dehors, W, H, 1)) {
+      if (z.pixels.some((i) => { const x = i % W, y = (i / W) | 0; return x === 0 || y === 0 || x === W - 1 || y === H - 1; })) continue;
+      for (const i of z.pixels) dehors[i] = 0;
+    }
+    const cand = new Uint8Array(N);
+    for (let i = 0; i < N; i++) if (!union[i] && !dehors[i] && !ev.ciel[i]) {
+      if (e && ((i / W) | 0) > e.a * (i % W) + e.b + 0.003 * H) continue;
+      cand[i] = 1;
+    }
+    const cible = gardees[principale];
+    const garde = new Uint8Array(N); // lucarnes : restent des trous
+    for (const z of zones(cand, W, H, 1)) {
+      if (z.pixels.length > N * 0.04) continue;
+      let sembl = 0, bas = 0;
+      for (const i of z.pixels) {
+        if (distTuile(lab, i, st) < 1.6) sembl++;
+        bas = Math.max(bas, (i / W) | 0);
+      }
+      const ok = z.pixels.length < N * 0.0003 || (sembl > z.pixels.length * 0.45 && bas < basToit + 0.03 * H);
+      if (globalThis.DEBUG_AFFINAGE && z.pixels.length > N * 0.001) console.error('chantier trou', Math.round(z.cx), Math.round(z.cy), z.pixels.length, (sembl / z.pixels.length).toFixed(2), ok ? 'recouvert' : 'gardé');
+      if (!ok) { for (const i of z.pixels) garde[i] = 1; continue; }
+      for (const i of z.pixels) { cible.masque[i] = 1; union[i] = 1; }
+    }
+    // tour d'une lucarne (corniche, appui enduits) pris dans la face : rendu à la lucarne, sinon la nouvelle
+    // tuile passerait par-dessus et la lucarne perdrait sa forme
+    {
+      const pres = dilater(garde, W, H, Math.max(3, Math.round(Math.max(W, H) * 0.02)));
+      const autre = new Uint8Array(N);
+      for (let i = 0; i < N; i++) if (pres[i] && union[i] && distTuile(lab, i, st) > 2) autre[i] = 1;
+      const contact = dilater(garde, W, H, 1);
+      let n = 0;
+      for (const z of zones(autre, W, H, 1)) {
+        if (!z.pixels.some((i) => contact[i])) continue;
+        for (const i of z.pixels) { union[i] = 0; garde[i] = 1; for (const k of membres) gardees[k].masque[i] = 0; }
+        n += z.pixels.length;
+      }
+      if (globalThis.DEBUG_AFFINAGE) console.error('chantier tour de lucarne rendu', n);
+    }
+    // liteaux restés à nu le long d'une lucarne (entre la joue et le toit) : recouverts aussi
+    const liteau = st && st.amas ? st.amas.reduce((p, a) => (a.c[2] > p.c[2] ? a : p)) : null;
+    if (liteau) {
+      const anneau = dilater(union, W, H, Math.max(2, Math.round(Math.max(W, H) * 0.012)));
+      const jaunes = new Uint8Array(N);
+      for (let i = 0; i < N; i++) if (anneau[i] && !union[i] && !ev.ciel[i] && dist1(lab, i, liteau.c, liteau.s) < 1.3
+        && !(e && ((i / W) | 0) > e.a * (i % W) + e.b + 0.003 * H)) jaunes[i] = 1;
+      const contact = dilater(union, W, H, 1);
+      let n = 0;
+      for (const z of zones(jaunes, W, H, 1)) {
+        if (!z.pixels.some((i) => contact[i])) continue;
+        for (const i of z.pixels) { cible.masque[i] = 1; union[i] = 1; }
+        n += z.pixels.length;
+      }
+      // petits trous laissés entre les liteaux ajoutés
+      const vide = new Uint8Array(N);
+      for (let i = 0; i < N; i++) vide[i] = union[i] ? 0 : 1;
+      for (const z of zones(vide, W, H, 1)) if (z.pixels.length < N * 0.0003) for (const i of z.pixels) { cible.masque[i] = 1; union[i] = 1; }
+      if (globalThis.DEBUG_AFFINAGE) console.error('chantier liteaux ajoutés', n);
+    }
+    // bout des liteaux en escalier le long d'un arêtier ou d'une rive : une fois couvert, le bord est droit.
+    // Fermeture par un disque : les encoches (ciel, arbre derrière, bout de liteau) sont comblées ; une lucarne reste.
+    {
+      const R = Math.max(3, Math.round(Math.max(W, H) / 70));
+      const dil = distanceChamfer(union, W, H);
+      const hors = new Uint8Array(N);
+      for (let i = 0; i < N; i++) hors[i] = dil[i] > R ? 1 : 0;
+      const dh = distanceChamfer(hors, W, H);
+      const enc = new Uint8Array(N);
+      for (let i = 0; i < N; i++) {
+        if (union[i] || dh[i] <= R) continue;
+        if (e && ((i / W) | 0) > e.a * (i % W) + e.b + 0.003 * H) continue;
+        if (!garde[i]) enc[i] = 1;
+      }
+      let n = 0;
+      for (const z of zones(enc, W, H, 1)) {
+        if (z.pixels.length > N * 0.003) continue;
+        for (const i of z.pixels) { cible.masque[i] = 1; union[i] = 1; }
+        n += z.pixels.length;
+      }
+      if (globalThis.DEBUG_AFFINAGE) console.error('chantier encoches comblées', n);
+    }
+    for (const k of membres) gardees[k].aire = aire(gardees[k].masque);
+    gr.coins = coinsVersant(union, W, H);
+    for (const k of membres) { gardees[k].chantier = true; gardees[k].plan = g; }
+    if (globalThis.DEBUG_AFFINAGE) console.error('versant en chantier', g, 'faces', membres.join(','));
+  }
+  faces.plans = groupes.map((g) => ({ masque: g.union, coins: g.coins, membres: g.membres.map((k) => gardees[k]) }));
+}
+
+// Distance (en pixels, approchée 3-4) au pixel le plus proche du masque
+function distanceChamfer(m, W, H) {
+  const N = W * H, d = new Float32Array(N);
+  for (let i = 0; i < N; i++) d[i] = m[i] ? 0 : 1e9;
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    let v = d[i];
+    if (x > 0) v = Math.min(v, d[i - 1] + 1);
+    if (y > 0) {
+      v = Math.min(v, d[i - W] + 1);
+      if (x > 0) v = Math.min(v, d[i - W - 1] + 1.4142);
+      if (x < W - 1) v = Math.min(v, d[i - W + 1] + 1.4142);
+    }
+    d[i] = v;
+  }
+  for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) {
+    const i = y * W + x;
+    let v = d[i];
+    if (x < W - 1) v = Math.min(v, d[i + 1] + 1);
+    if (y < H - 1) {
+      v = Math.min(v, d[i + W] + 1);
+      if (x < W - 1) v = Math.min(v, d[i + W + 1] + 1.4142);
+      if (x > 0) v = Math.min(v, d[i + W - 1] + 1.4142);
+    }
+    d[i] = v;
+  }
+  return d;
+}
+
+// Repère d'un versant entier : faîtage et égout (droites ajustées sur le haut et le bas du contour, sans
+// les arêtiers ni les bouts cachés), côtés verticaux. Les colonnes de tuiles d'un versant vu de face sont
+// à peu près verticales sur la photo ; un côté en biais (arêtier, arbre) pencherait toutes les tuiles.
+function coinsVersant(m, W, H) {
+  const hauts = [], bass = [];
+  let xa = W, xb = -1;
+  for (let x = 0; x < W; x += 2) {
+    let y0 = -1, y1 = -1;
+    for (let y = 0; y < H; y++) if (m[y * W + x]) { if (y0 < 0) y0 = y; y1 = y; }
+    if (y0 < 0) continue;
+    hauts.push([x, y0]); bass.push([x, y1]);
+    xa = Math.min(xa, x); xb = Math.max(xb, x);
+  }
+  if (hauts.length < 20) return null;
+  const tol = Math.max(3, 0.006 * H);
+  // droite qui passe par le plus de points ; à égalité, la plus haute (faîtage) ou la plus basse (égout)
+  const ajuster = (pts, haut) => {
+    let best = null;
+    const n = pts.length;
+    for (let t = 0; t < 400; t++) {
+      const p = pts[(t * 7919) % n], q = pts[(t * 104729 + 13) % n];
+      if (Math.abs(q[0] - p[0]) < W * 0.1) continue;
+      const a = (q[1] - p[1]) / (q[0] - p[0]), b = p[1] - a * p[0];
+      if (Math.abs(a) > 0.4) continue;
+      let k = 0, sy = 0;
+      for (const [x, y] of pts) if (Math.abs(y - (a * x + b)) < tol) { k++; sy += y; }
+      const score = k - (haut ? 1 : -1) * sy / (k || 1) * 1e-6;
+      if (!best || score > best.score) best = { a, b, score };
+    }
+    if (!best) return null;
+    // moindres carrés sur les points retenus
+    let n2 = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    for (const [x, y] of pts) if (Math.abs(y - (best.a * x + best.b)) < tol) { n2++; sx += x; sy += y; sxx += x * x; sxy += x * y; }
+    const a = (n2 * sxy - sx * sy) / (n2 * sxx - sx * sx || 1);
+    return { a, b: (sy - a * sx) / n2 };
+  };
+  const h = ajuster(hauts, true), b = ajuster(bass, false);
+  if (!h || !b) return null;
+  const y = (l, x) => l.a * x + l.b;
+  if (y(b, xa) - y(h, xa) < H * 0.05 || y(b, xb) - y(h, xb) < H * 0.05) return null;
+  return [[xa, y(h, xa)], [xb, y(h, xb)], [xb, y(b, xb)], [xa, y(b, xa)]];
 }
 
 function recouvrement(a, b) { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] && b[i]) n++; return n; }
