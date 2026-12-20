@@ -222,20 +222,31 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   const couleurFlou = new Float32Array(W * H * 3);
   const alpha = new Float32Array(W * H);
   const panIdx = new Int16Array(W * H).fill(-1);
+  // toit en chantier (liteaux à nu) : la nouvelle tuile y est toujours dessinée rang par rang
+  const chantier = new Uint8Array(W * H);
   const echant = new Float32Array(3), echant2 = new Float32Array(3);
+  const couvertures = new Map();
 
   for (let p = 0; p < pans.length; p++) {
     const pan = pans[p];
-    if (!pan.coins || !(pan.largeurBas > 0) || !(pan.rampant > 0)) continue;
-    const Hm = transformPan(pan, MARGE); // m -> px photo
+    if (!pan.coins) continue;
+    // morceaux d'un même versant (coupé par une lucarne, une échelle) : une seule couverture pour tout le
+    // versant, pour que les rangs et les joints se suivent d'un morceau à l'autre
+    const geo = pan.plan && pan.plan.coins && pan.plan.largeurBas > 0 && pan.plan.rampant > 0 ? pan.plan : pan;
+    if (!(geo.largeurBas > 0) || !(geo.rampant > 0)) continue;
+    const Hm = transformPan(geo, MARGE); // m -> px photo
     if (!Hm) continue;
     const Hinv = inverse(Hm);
     if (!Hinv) continue;
-    const dens = densiteMax(Hm, pan);
-    const maxPpm = Math.sqrt(12e6 / ((pan.largeurBas + 2 * MARGE) * (pan.rampant + 2 * MARGE)));
-    const ppm = Math.min(Math.max(dens * 1.2, 30), 500, maxPpm);
-    const seed = hash(`${pan.id}|${colorisId}|${pan.largeurBas}|${pan.rampant}`);
-    const niveaux = pyramide(construireCouverture(pan, tuile, tex, ppm, seed));
+    const cle = geo === pan ? `p${p}` : `v${geo.id}`;
+    if (!couvertures.has(cle)) {
+      const dens = densiteMax(Hm, geo);
+      const maxPpm = Math.sqrt(12e6 / ((geo.largeurBas + 2 * MARGE) * (geo.rampant + 2 * MARGE)));
+      const ppm = Math.min(Math.max(dens * 1.2, 30), 500, maxPpm);
+      const seed = hash(`${geo.id}|${colorisId}|${geo.largeurBas}|${geo.rampant}`);
+      couvertures.set(cle, { ppm, niveaux: pyramide(construireCouverture(geo, tuile, tex, ppm, seed)) });
+    }
+    const { ppm, niveaux } = couvertures.get(cle);
 
     // masque du pan moins les zones à garder (dessiné en canvas pour l'anticrénelage)
     const mc = document.createElement('canvas');
@@ -298,6 +309,7 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
         couleurFlou[o] = echant2[0]; couleurFlou[o + 1] = echant2[1]; couleurFlou[o + 2] = echant2[2];
         alpha[i] = Math.max(alpha[i] * (1 - a), a);
         if (a > 0.5) panIdx[i] = p;
+        if (pan.chantier) chantier[i] = 1;
       }
     }
   }
@@ -313,6 +325,9 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   let lumToit = 0, nToit = 0;
   const valsL = [];
   for (let p = 0; p < pans.length; p++) {
+    // en chantier, la luminosité de la photo est celle des liteaux, des tuiles déposées ou empilées :
+    // pas la lumière du toit. Le versant reste d'un éclairage uniforme.
+    if (pans[p].chantier) continue;
     const mk = new Float32Array(W * H);
     let n = 0;
     for (let i = 0; i < W * H; i++) if (panIdx[i] === p) { mk[i] = 1; n++; }
@@ -390,7 +405,7 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   // exposition automatique : à mi-chemin (géométrique) entre la photo fabricant et la photo du toit
   const expoAuto = Math.min(Math.max(Math.sqrt(lumPhoto / lumTex), 0.55), 1.1);
 
-  return { W, H, src, couleur, couleurFlou, relief, alpha, ratio, expoAuto, seed: hash(colorisId) };
+  return { W, H, src, couleur, couleurFlou, relief, alpha, ratio, expoAuto, chantier, seed: hash(colorisId) };
 }
 
 // Compose le rendu final avec les réglages { exposition, saturation, lumiere } (1 = neutre)
@@ -399,7 +414,7 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
 export function composer(calques, reglages, cible) {
   const { W, H, src, alpha, ratio, expoAuto } = calques;
   const pose = reglages.mode === 'pose';
-  const couleur = pose ? calques.couleur : calques.couleurFlou;
+  const { couleur: couleurPose, couleurFlou, chantier } = calques;
   const relief = calques.relief;
   const expo = expoAuto * (reglages.exposition ?? 1);
   const sat = reglages.saturation ?? 0.9;
@@ -415,7 +430,9 @@ export function composer(calques, reglages, cible) {
       d[o] = src[o]; d[o + 1] = src[o + 1]; d[o + 2] = src[o + 2]; d[o + 3] = 255;
       continue;
     }
-    const k = Math.pow(ratio[i], force) * expo * (pose ? 1 : Math.pow(relief[i], 1.15));
+    const dessine = pose || (chantier && chantier[i]);
+    const couleur = dessine ? couleurPose : couleurFlou;
+    const k = Math.pow(ratio[i], force) * expo * (dessine ? 1 : Math.pow(relief[i], 1.15));
     let r = couleur[i * 3] * k, g = couleur[i * 3 + 1] * k, b = couleur[i * 3 + 2] * k;
     const gr = (r + g + b) / 3;
     const bruit = (rand() - 0.5) * 4;

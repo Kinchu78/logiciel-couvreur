@@ -58,6 +58,12 @@ cd app && python3 -m http.server 8080
     une face qui déborde sur le mur est coupée là (si le bas est d'une autre couleur ou plus lisse que le haut),
     et les derniers rangs au-dessus de la gouttière sont ajoutés ;
   - toit en chantier (tuiles + liteaux neufs) : deux couleurs de « tuile » gardées pour la même face.
+- Toit en chantier (`regrouperChantier` dans `detection.js`) : une face dont un des deux amas de couleur est jaune
+  clair (liteaux neufs) est marquée `chantier`. Les morceaux du même versant (coupés par une lucarne ou une échelle)
+  sont regroupés, les piles de tuiles, l'échelle et les bouts de liteaux en escalier recouverts (les lucarnes restent),
+  et le versant reçoit un seul repère (faîtage et égout ajustés, côtés verticaux, taille estimée sur tout le versant).
+  Au rendu, ces faces ont toujours la nouvelle tuile dessinée rang par rang (`pan.plan` pour le repère commun),
+  avec une lumière uniforme : la luminosité de la photo y est celle des liteaux, pas celle d'un toit.
 
 ## Grand catalogue de tuiles
 

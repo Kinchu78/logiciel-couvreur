@@ -613,6 +613,23 @@ function estimerPan(pan, masque) {
 // Un pan encore vide : ni contour, ni mesure
 const panVide = (p) => !p.masque && !num(p.largeurBas) && !num(p.rampant);
 
+// Toit en chantier : les morceaux d'un même versant (coupé par une lucarne, une échelle) partagent un seul
+// repère, pour que les rangs de la nouvelle tuile se suivent (pour l'image seulement)
+function planVersants(fs) {
+  const W = photo.width, H = photo.height, plans = new Map();
+  for (const [g, pl] of (fs.plans || []).entries()) {
+    if (pl.membres.length < 2) continue;
+    const geo = pl.coins ? { forme: 'rectangle', coins: pl.coins } : detection.coinsDepuisMasque(pl.masque, W, H);
+    if (!geo) continue;
+    const plan = { id: `v${g}`, forme: geo.forme, coins: geo.coins };
+    let e = null;
+    try { e = estimerDimensions(photo, plan, pl.masque); } catch (err) { console.error(err); }
+    if (!e) continue;
+    plans.set(g, Object.assign(plan, { largeurBas: e.largeurBas, largeurHaut: e.largeurHaut || '', rampant: e.rampant }));
+  }
+  return plans;
+}
+
 // Cherche toutes les faces du toit d'un coup et crée Face 1, Face 2…
 async function trouverToutesFaces(auto = false) {
   if (detectionEnCours) return;
@@ -629,10 +646,12 @@ async function trouverToutesFaces(auto = false) {
       etatDetection('Estimation de la taille des faces d\'après les tuiles…');
       await new Promise((r) => setTimeout(r, 20));
       const pans = [];
+      const plans = planVersants(fs);
       for (const f of retenues) {
         const geo = detection.coinsDepuisMasque(f.masque, W, H);
         if (!geo) continue;
-        const pan = { ...nouveauPan(), nom: `Face ${pans.length + 1}`, forme: geo.forme, coins: geo.coins, masque: detection.masqueVersDataURL(f.masque, W, H) };
+        const pan = { ...nouveauPan(), nom: `Face ${pans.length + 1}`, forme: geo.forme, coins: geo.coins, masque: detection.masqueVersDataURL(f.masque, W, H),
+          chantier: !!f.chantier, plan: plans.get(f.plan) || null };
         estimerPan(pan, f.masque);
         pans.push(pan);
       }
@@ -816,6 +835,7 @@ function majMode() {
   $$('#mode-rendu button').forEach((b) => b.classList.toggle('actif', b.dataset.mode === mode));
   $('#aide-mode').textContent = mode === 'relief'
     ? 'Le plus réaliste : la couleur et les nuances de la tuile choisie, sur les vraies ombres du toit. La forme reste celle des tuiles d\'aujourd\'hui.'
+      + (ch.pans.some((p) => p.chantier) ? ' Sur les parties en chantier (liteaux à nu), la tuile est toujours dessinée rang par rang.' : '')
     : 'La tuile choisie est posée rang par rang, avec sa propre forme : utile quand on change de type de tuile (plate → à emboîtement…).';
 }
 $$('#mode-rendu button').forEach((b) => b.addEventListener('click', () => {
@@ -825,12 +845,12 @@ $$('#mode-rendu button').forEach((b) => b.addEventListener('click', () => {
 
 function cleRendu() {
   const t = tuileCourante();
-  return JSON.stringify([ch.id, ch.colorisId, t.pureau, t.largeurUtile, photo.width, ch.pans.map((p) => [p.id, p.forme, p.coins, p.largeurBas, p.largeurHaut, p.rampant, p.estime, p.exclusions, p.faitage, p.masque ? p.masque.length + p.masque.slice(-60) : 0])]);
+  return JSON.stringify([ch.id, ch.colorisId, t.pureau, t.largeurUtile, photo.width, ch.pans.map((p) => [p.id, p.forme, p.coins, p.largeurBas, p.largeurHaut, p.rampant, p.estime, p.exclusions, p.faitage, p.masque ? p.masque.length + p.masque.slice(-60) : 0, p.chantier, p.plan])]);
 }
 
 // Pour l'image : les mesures saisies, sinon la taille estimée d'après les tuiles en place
 const panEstime = (p) => !panValide(p) && p.estime;
-const pansRendables = () => ch.pans.filter((p) => p.coins && (panValide(p) || p.estime)).map((p) => (panEstime(p)
+const pansRendables = () => ch.pans.filter((p) => p.coins && (panValide(p) || p.estime || p.plan)).map((p) => (panEstime(p)
   ? { ...p, largeurBas: p.estime.largeurBas, largeurHaut: p.estime.largeurHaut || '', rampant: p.estime.rampant }
   : { ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant) }));
 
@@ -849,7 +869,7 @@ async function assurerRendu() {
 
 let renduEnCours = null;
 async function lancerRendu() {
-  const sansDim = ch.pans.filter((p) => p.coins && !panValide(p) && !p.estime);
+  const sansDim = ch.pans.filter((p) => p.coins && !panValide(p) && !p.estime && !p.plan);
   const estimes = ch.pans.filter((p) => p.coins && panEstime(p));
   const aide = $('#aide-rendu');
   if (!pansRendables().length) {
@@ -859,6 +879,7 @@ async function lancerRendu() {
   aide.textContent = [
     sansDim.length ? `${sansDim.map((p) => p.nom).join(', ')} : dimensions manquantes, pan non rendu.` : '',
     estimes.length ? `${estimes.map((p) => p.nom).join(', ')} : taille des tuiles estimée d'après celles en place (saisissez les mesures pour plus de justesse).` : '',
+    ch.pans.some((p) => p.chantier) ? 'Toit en chantier (liteaux à nu) : les nouvelles tuiles y sont dessinées rang par rang, piles de tuiles et échelle comprises.' : '',
   ].filter(Boolean).join(' ');
   $('#attente').hidden = false;
   await new Promise((r) => setTimeout(r, 30));
