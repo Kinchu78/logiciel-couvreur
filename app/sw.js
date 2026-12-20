@@ -1,9 +1,9 @@
 // Hors ligne : l'appli et les textures sont gardées sur le téléphone après la première visite.
-const VERSION = 'avantoit-v6';
+const VERSION = 'avantoit-v7';
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll([
     './', 'index.html', 'css/style.css', 'js/main.js', 'js/catalog.js', 'js/catalogue-wb.js', 'js/calc.js', 'js/geom.js',
-    'js/render.js', 'js/toit3d.js', 'vendor/three/three.min.js', 'js/store.js', 'js/export.js', 'manifest.webmanifest',
+    'js/render.js', 'js/toit3d.js', 'js/echelle.js', 'vendor/three/three.min.js', 'js/store.js', 'js/export.js', 'manifest.webmanifest',
     'img/logo-entete.svg', 'img/avantoit_logo_couleur.svg', 'img/avantoit_icone_couleur.svg',
   ])));
   self.skipWaiting();

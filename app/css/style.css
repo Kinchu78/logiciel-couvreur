@@ -158,3 +158,4 @@ h3 { font-size: 1.05rem; margin: 1.4rem 0 .6rem; }
 .vue3d .aide-3d { position: absolute; left: 8px; bottom: 6px; font-size: .72rem; color: #445; background: rgba(255,255,255,.7); padding: 2px 6px; border-radius: 6px; pointer-events: none; }
 .ligne-boutons { display: flex; gap: 8px; flex-wrap: wrap; }
 .ligne-boutons .btn { flex: 1 1 auto; }
+.aide.estime { background: #eef4fb; border: 1px solid #b9d0ea; border-radius: 10px; padding: 8px 10px; }
