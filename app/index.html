@@ -72,7 +72,8 @@
     </div>
     <div class="contenu">
       <div class="rangee-boutons" id="outils-detection">
-        <button class="btn btn-principal" id="btn-detecter">✨ Trouver le toit</button>
+        <button class="btn btn-principal" id="btn-toutes-faces">✨ Trouver toutes les faces</button>
+        <button class="btn" id="btn-detecter">✨ Trouver une face</button>
         <button class="btn" id="btn-autre-contour" hidden>Autre contour</button>
         <button class="btn" id="btn-retirer-lucarne" hidden>✨ Enlever une lucarne</button>
         <button class="btn btn-danger" id="btn-effacer-contour" hidden>Effacer le contour</button>
@@ -100,6 +101,7 @@
             <input id="pan-nom" type="text">
           </label>
         </div>
+        <p class="aide estime" id="pan-estime" hidden></p>
         <label class="case"><input type="checkbox" id="pan-double"> Face identique de l'autre côté du toit (comptée 2 fois)</label>
         <div class="rangee-boutons">
           <button class="btn" id="btn-zone">+ Lucarne, cheminée ou Velux à ne pas couvrir</button>

@@ -34,6 +34,16 @@ cd app && python3 -m http.server 8080
 
 `js/detection.js` et `js/detection-worker.js` : le modèle SlimSAM (`modele/slimsam/`, licence Apache 2.0, Xenova/slimsam-77-uniform sur Hugging Face) tourne sur le téléphone avec onnxruntime-web (`vendor/ort/`, licence MIT). À l'ouverture d'une photo, l'appli essaie plusieurs points dans le haut de l'image et garde le contour qui ressemble le plus à une face de toit (pas le ciel, pas la maison entière). Le couvreur peut toucher une autre face, changer de contour ou enlever une lucarne d'un toucher. Les 4 coins sont tirés du contour (enveloppe convexe réduite à 4 points).
 
+### Toutes les faces d'un coup, et taille sans mesurer
+
+- À l'ouverture d'une photo (ou avec « Trouver toutes les faces »), l'appli pose une grille de points, garde les contours
+  qui ne se recouvrent pas et trie toit / pas toit avec une petite régression logistique (`MODELE_TOIT` dans `detection.js`) :
+  position, ciel au-dessus, végétation, et texture (rangs et colonnes de tuiles : une brique est bien plus large que haute).
+  Les poids sont appris sur des contours étiquetés à la main (banc d'essai `outils/banc/`, photos hors dépôt).
+- `js/echelle.js` compte les rangs et les colonnes de tuiles en place (autocorrélation par fenêtres glissantes, la perspective
+  rapproche les rangs du haut) et en tire une taille de face approximative (tuile à emboîtement ou plate devinée).
+  Elle sert seulement au rendu tant que le couvreur n'a pas saisi ses mesures ; le métré n'utilise que les mesures saisies.
+
 ## Grand catalogue de tuiles
 
 - `js/catalogue-wb.js` est généré : 25 modèles Terreal, Koramic et Aléonard (107 coloris), repris des fiches
