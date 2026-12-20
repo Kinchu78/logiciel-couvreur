@@ -205,9 +205,9 @@ export function mesuresContour(photo, m, ev = evaluateur(photo)) {
   const z = MODELE_TOIT.biais + Object.entries(MODELE_TOIT.poids).reduce((a, [k, w]) => a + w * (f[k] || 0), 0);
   return { ...f, proba: 1 / (1 + Math.exp(-z)) };
 }
-// Appris sur 286 contours étiquetés à la main (51 photos : chantiers, photos de Gabriel, maisons belges), voir outils/banc
-const MODELE_TOIT = { biais: 2.711, poids: { vert: -3.586, horiz: 0.754, bas: -0.126, cielHaut: 1.694, haut: -1.981, basY: -3.874, plein: -3.647, L: 0.553, S: 0.56,
-  vegetal: -1.903, forceRangs: 2.058, forceCols: 2.88, nRangs: -0.128, lr: 0.693, lr2: -0.24 } };
+// Appris sur 287 contours étiquetés à la main (51 photos : chantiers, photos de Gabriel, maisons belges), voir outils/banc
+const MODELE_TOIT = { biais: 2.294, poids: { vert: -3.575, horiz: 1.077, bas: -0.149, cielHaut: 1.952, haut: -1.71, basY: -4.351, plein: -2.991, L: 0.945, S: 0.67,
+  vegetal: -2.018, forceRangs: 2.511, forceCols: 2.144, nRangs: -0.498, lr: 0.224, lr2: 0.008 } };
 
 async function candidats(photo, px, py, ev) {
   const W = photo.width, H = photo.height, total = W * H;
@@ -317,7 +317,403 @@ export async function chercherToutesFaces(photo, progression) {
     const etroit = x1 - x0 < W * 0.12 && y1 - y0 > 1.3 * (x1 - x0);
     faces.push({ masque: m, aire: a, point: [px, py], proba: etroit ? mes.proba * 0.3 : mes.proba, etroit, mesures: mes });
   }
+  progression?.(0.9);
+  await chercherVoisines(photo, faces, pris, evG);
+  progression?.(0.95);
+  await affinerFaces(photo, faces, evG);
   return faces;
+}
+
+// Faces voisines : un pan étroit (pignon, retour, autre versant) passe souvent entre les points de la grille.
+// On essaie des points juste au-delà du bord de chaque face retenue.
+async function chercherVoisines(photo, faces, pris, evG) {
+  const W = photo.width, H = photo.height, total = W * H;
+  const pas = 0.035 * Math.max(W, H), essais = [];
+  for (const f of faces.filter((f) => f.proba >= 0.5)) {
+    let sx = 0, sy = 0, n = 0;
+    for (let i = 0; i < total; i++) if (f.masque[i]) { sx += i % W; sy += (i / W) | 0; n++; }
+    const cx = sx / n, cy = sy / n;
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * 2 * Math.PI, dx = Math.cos(a), dy = Math.sin(a);
+      let r = 0, dernier = -1;
+      for (; r < Math.max(W, H); r += 2) {
+        const x = Math.round(cx + dx * r), y = Math.round(cy + dy * r);
+        if (x < 0 || y < 0 || x >= W || y >= H) break;
+        if (f.masque[y * W + x]) dernier = r;
+      }
+      if (dernier < 0) continue;
+      for (const d of [pas, 2.5 * pas]) {
+        const x = cx + dx * (dernier + d), y = cy + dy * (dernier + d);
+        if (x < 2 || y < 2 || x >= W - 2 || y >= H - 2 || pris[Math.round(y) * W + Math.round(x)]) continue;
+        if (essais.some(([ex, ey]) => Math.hypot(ex - x, ey - y) < pas)) continue;
+        essais.push([x, y]);
+      }
+    }
+  }
+  essais.sort((p, q) => p[1] - q[1]);
+  let faits = 0;
+  for (const [x, y] of essais) {
+    if (faits >= 20) break;
+    if (pris[Math.round(y) * W + Math.round(x)]) continue;
+    faits++;
+    const props = await segmenter(photo, [[x, y, 1]]);
+    let best = null;
+    for (const pr of props) {
+      if (pr.score < 0.8) continue;
+      let m = nettoyer(pr.masque, W, H, x, y);
+      if (!m) continue;
+      for (let i = 0; i < total; i++) if (pris[i]) m[i] = 0;
+      m = nettoyer(m, W, H, x, y);
+      if (!m) continue;
+      for (let i = 0; i < total; i++) if (pris[i]) m[i] = 0;
+      const a = aire(m);
+      if (a < total * 0.008 || a > total * 0.3) continue;
+      const bd = evG.bords(m), c = evG.couleurs(m);
+      if (bd.haut > 0.35 || bd.bas > 0.3 || c.ciel > 0.1 || c.blanc > 0.3) continue;
+      const mes = mesuresContour(photo, m, evG);
+      if (globalThis.DEBUG_AFFINAGE) console.error('voisine', Math.round(x), Math.round(y), (a / total).toFixed(3), mes.proba.toFixed(2));
+      if (mes.proba >= 0.55 && (!best || mes.proba > best.mes.proba)) best = { m, a, mes };
+    }
+    if (!best) continue;
+    for (let i = 0; i < total; i++) if (best.m[i]) pris[i] = 1;
+    faces.push({ masque: best.m, aire: best.a, point: [x, y], proba: best.mes.proba, etroit: false, mesures: best.mes, voisine: true });
+  }
+}
+
+// ---------- contours propres : bords, morceaux oubliés, fenêtres et lucarnes ----------
+// Couleur Lab (approchée) de chaque pixel, pour comparer aux tuiles d'une face
+function labImage(pix, n) {
+  const lab = new Float32Array(n * 3);
+  const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
+  const lin = new Float32Array(256);
+  for (let i = 0; i < 256; i++) { const c = i / 255; lin[i] = c > 0.04045 ? ((c + 0.055) / 1.055) ** 2.4 : c / 12.92; }
+  for (let i = 0; i < n; i++) {
+    const r = lin[pix[i * 4]], g = lin[pix[i * 4 + 1]], b = lin[pix[i * 4 + 2]];
+    const X = f((0.4124 * r + 0.3576 * g + 0.1805 * b) / 0.9505), Y = f(0.2126 * r + 0.7152 * g + 0.0722 * b), Z = f((0.0193 * r + 0.1192 * g + 0.9505 * b) / 1.089);
+    lab[i * 3] = 116 * Y - 16; lab[i * 3 + 1] = 500 * (X - Y); lab[i * 3 + 2] = 200 * (Y - Z);
+  }
+  return lab;
+}
+
+// Couleur type des tuiles d'une face : médiane et écart (80e centile des distances)
+function statsTuiles(lab, m) {
+  const L = [], A = [], B = [];
+  for (let i = 0; i < m.length; i += 3) if (m[i]) { L.push(lab[i * 3]); A.push(lab[i * 3 + 1]); B.push(lab[i * 3 + 2]); }
+  if (L.length < 50) return null;
+  const med = (t) => { t.sort((a, b) => a - b); return t[t.length >> 1]; };
+  const c = [med(L), med(A), med(B)];
+  const d = [];
+  for (let k = 0; k < L.length; k++) d.push(Math.hypot((L[k] - c[0]) * 0.7, A[k] - c[1], B[k] - c[2]));
+  d.sort((a, b) => a - b);
+  const dab = [];
+  for (let k = 0; k < L.length; k++) dab.push(Math.hypot(A[k] - c[1], B[k] - c[2]));
+  dab.sort((a, b) => a - b);
+  // écart robuste : une cheminée prise dans une petite face ne doit pas élargir la « couleur des tuiles »
+  return { c, s: Math.max(5, Math.min(d[Math.floor(d.length * 0.8)], 1.6 * d[d.length >> 1])), sab: Math.max(4, dab[Math.floor(dab.length * 0.8)]), chroma: Math.hypot(c[1], c[2]) };
+}
+// même tuile à l'ombre : la teinte reste, la luminosité baisse (seulement pour une tuile colorée, pas grise)
+const memeTuileOmbre = (lab, i, st) => st.chroma > 12
+  && Math.hypot(lab[i * 3 + 1] - st.c[1], lab[i * 3 + 2] - st.c[2]) < 1.2 * st.sab
+  && lab[i * 3] > st.c[0] * 0.35 && lab[i * 3] < st.c[0] * 1.15;
+const distTuile = (lab, i, st) => Math.hypot((lab[i * 3] - st.c[0]) * 0.7, lab[i * 3 + 1] - st.c[1], lab[i * 3 + 2] - st.c[2]) / st.s;
+
+// Zones connexes d'un masque binaire : [{ pixels, cx, cy }]
+function zones(m, W, H, min) {
+  const vu = new Uint8Array(W * H), pile = new Int32Array(W * H), out = [];
+  for (let s0 = 0; s0 < W * H; s0++) {
+    if (!m[s0] || vu[s0]) continue;
+    let sp = 0; pile[sp++] = s0; vu[s0] = 1;
+    const px = [];
+    let sx = 0, sy = 0;
+    while (sp) {
+      const i = pile[--sp], x = i % W, y = (i / W) | 0;
+      px.push(i); sx += x; sy += y;
+      if (x > 0 && m[i - 1] && !vu[i - 1]) { vu[i - 1] = 1; pile[sp++] = i - 1; }
+      if (x < W - 1 && m[i + 1] && !vu[i + 1]) { vu[i + 1] = 1; pile[sp++] = i + 1; }
+      if (y > 0 && m[i - W] && !vu[i - W]) { vu[i - W] = 1; pile[sp++] = i - W; }
+      if (y < H - 1 && m[i + W] && !vu[i + W]) { vu[i + W] = 1; pile[sp++] = i + W; }
+    }
+    if (px.length >= min) out.push({ pixels: px, cx: sx / px.length, cy: sy / px.length });
+  }
+  return out;
+}
+
+// Point bien à l'intérieur d'une zone (le pixel le plus loin du bord, à peu près)
+function pointInterieur(z, W, H) {
+  const dedans = new Set(z.pixels);
+  let best = z.pixels[0], bd = -1;
+  const pas = Math.max(1, Math.floor(z.pixels.length / 400));
+  for (let k = 0; k < z.pixels.length; k += pas) {
+    const i = z.pixels[k], x = i % W, y = (i / W) | 0;
+    let r = 1;
+    while (r < 60 && dedans.has(i - r) && dedans.has(i + r) && dedans.has(i - r * W) && dedans.has(i + r * W)) r++;
+    if (r > bd) { bd = r; best = i; }
+  }
+  return [best % W, (best / W) | 0];
+}
+
+function dilater(m, W, H, r) {
+  // carré de côté 2r+1 en deux passes
+  const t = new Uint8Array(W * H), out = new Uint8Array(W * H);
+  for (let y = 0; y < H; y++) {
+    let n = 0;
+    for (let x = 0; x < Math.min(W, r); x++) n += m[y * W + x];
+    for (let x = 0; x < W; x++) {
+      if (x + r < W) n += m[y * W + x + r];
+      if (x - r - 1 >= 0) n -= m[y * W + x - r - 1];
+      t[y * W + x] = n > 0 ? 1 : 0;
+    }
+  }
+  for (let x = 0; x < W; x++) {
+    let n = 0;
+    for (let y = 0; y < Math.min(H, r); y++) n += t[y * W + x];
+    for (let y = 0; y < H; y++) {
+      if (y + r < H) n += t[(y + r) * W + x];
+      if (y - r - 1 >= 0) n -= t[(y - r - 1) * W + x];
+      out[y * W + x] = n > 0 ? 1 : 0;
+    }
+  }
+  return out;
+}
+
+// Rend les contours des faces retenues propres, en place :
+// 1. fenêtres, lucarnes, Velux pris dans une face : retirés (contour de l'objet trouvé par le modèle) ;
+// 2. bords : quelques pixels de tuiles semblables ajoutés (dernier rang au-dessus de la gouttière) ;
+// 3. morceaux de toit oubliés (de l'autre côté d'une cheminée…) : ajoutés comme nouvelles faces.
+async function affinerFaces(photo, faces, ev) {
+  const W = photo.width, H = photo.height, N = W * H;
+  const lab = labImage(ev.pix, N);
+  const retenues = faces.filter((f) => f.proba >= 0.5);
+  if (!retenues.length) return;
+  // interdit : ciel et contours sûrement pas du toit (murs, arbres)
+  const interdit = new Uint8Array(N);
+  for (let i = 0; i < N; i++) interdit[i] = ev.ciel[i];
+  const pris = new Uint8Array(N);
+  for (const f of retenues) for (let i = 0; i < N; i++) if (f.masque[i]) pris[i] = 1;
+  // un contour rejeté (cheminée, mur) emporte parfois des tuiles avec lui (sous la cheminée) :
+  // ses pixels de même couleur que les tuiles, collés à une face retenue, restent libres
+  const stats0 = retenues.map((f) => statsTuiles(lab, f.masque)).filter(Boolean);
+  const pres = dilater(pris, W, H, Math.max(3, Math.round(Math.max(W, H) * 0.01)));
+  for (const f of faces) {
+    if (f.proba >= 0.1) continue;
+    const proche = new Uint8Array(N);
+    for (let i = 0; i < N; i++) if (f.masque[i] && stats0.some((st) => distTuile(lab, i, st) < 0.9)) proche[i] = 1;
+    const garder = new Uint8Array(N);
+    for (const z of zones(proche, W, H, N * 0.003)) if (z.pixels.some((i) => pres[i])) for (const i of z.pixels) garder[i] = 1;
+    for (let i = 0; i < N; i++) if (f.masque[i] && !garder[i]) interdit[i] = 1;
+  }
+
+  for (const f of retenues) {
+    const st = statsTuiles(lab, f.masque);
+    if (!st) continue;
+    f.tuiles = st;
+    const m = f.masque, aireF = aire(m);
+    // 1. objets qui ne ressemblent pas aux tuiles dans la face
+    const loin = new Uint8Array(N);
+    for (let i = 0; i < N; i++) if (m[i] && distTuile(lab, i, st) > 1.9) loin[i] = 1;
+    const objets = zones(loin, W, H, Math.max(30, aireF * 0.0015));
+    if (globalThis.DEBUG_AFFINAGE) console.error('face', aireF, 's', st.s.toFixed(1), 'loin', aire(loin), 'objets', objets.length);
+    const retirer = new Uint8Array(N);
+    objets.sort((a, b) => b.pixels.length - a.pixels.length);
+    for (const z of objets.slice(0, 16)) {
+      if (z.pixels.every((i) => retirer[i])) continue;
+      const [x, y] = pointInterieur(z, W, H);
+      let choix = null;
+      try {
+        for (const pr of await segmenter(photo, [[x, y, 1]])) {
+          const o = nettoyer(pr.masque, W, H, x, y);
+          if (!o) continue;
+          const a = aire(o);
+          if (a > aireF * 0.15 || a < z.pixels.length * 0.8) continue;
+          let semblable = 0, n = 0;
+          for (let i = 0; i < N; i += 2) if (o[i]) { n++; if (distTuile(lab, i, st) < 1.3) semblable++; }
+          if (semblable / (n || 1) > 0.5) continue;
+          if (!choix || a > choix.a) choix = { o, a };
+        }
+      } catch (e) { /* détection indisponible : on retire seulement la tache */ }
+      if (globalThis.DEBUG_AFFINAGE) console.error('objet', x, y, z.pixels.length, choix ? 'sam ' + choix.a : 'tache');
+      // seulement si le modèle trouve un objet qui ne ressemble pas aux tuiles (pas une tache de mousse)
+      if (choix) for (let i = 0; i < N; i++) if (choix.o[i]) retirer[i] = 1;
+    }
+    const retirerL = dilater(retirer, W, H, Math.max(1, Math.round(Math.max(W, H) / 500)));
+    // trous du contour (lucarnes, fenêtres que le modèle a déjà laissées de côté) : on n'y touche pas
+    const vide = new Uint8Array(N);
+    for (let i = 0; i < N; i++) vide[i] = m[i] ? 0 : 1;
+    const trous = new Uint8Array(N);
+    for (const z of zones(vide, W, H, 1)) {
+      if (z.pixels.length > N * 0.3) continue;
+      if (z.pixels.some((i) => { const x = i % W, y = (i / W) | 0; return x === 0 || y === 0 || x === W - 1 || y === H - 1; })) continue;
+      for (const i of z.pixels) trous[i] = 1;
+    }
+    // 2. bords : tuiles semblables juste autour
+    const autour = dilater(m, W, H, Math.max(2, Math.round(Math.max(W, H) * 0.008)));
+    for (let i = 0; i < N; i++) {
+      if (autour[i] && !m[i] && !trous[i] && !interdit[i] && !pris[i] && distTuile(lab, i, st) < 1.3) { m[i] = 1; pris[i] = 1; }
+    }
+    for (let i = 0; i < N; i++) if (retirerL[i]) m[i] = 0;
+    f.aire = aire(m);
+  }
+
+  // 3. morceaux de toit oubliés : tuiles semblables à une face, ni prises ni interdites
+  const stats = retenues.map((f) => f.tuiles).filter(Boolean);
+  if (!stats.length) return;
+  // bas de la face principale (la plus grande et la plus sûre)
+  const principale = retenues.reduce((a, f) => (!a || f.aire * f.proba > a.aire * a.proba ? f : a), null);
+  let basToit = 0;
+  for (let i = N - 1; i >= 0; i--) if (principale.masque[i]) { basToit = (i / W) | 0; break; }
+  const libre = new Uint8Array(N);
+  for (let i = 0; i < N; i++) {
+    if (pris[i] || interdit[i]) continue;
+    for (const st of stats) if (distTuile(lab, i, st) < 1.1 || memeTuileOmbre(lab, i, st)) { libre[i] = 1; break; }
+  }
+  // deux tours : un morceau de l'autre côté d'une cheminée ne touche une face qu'après l'ajout du morceau d'en dessous
+  for (let tour = 0; tour < 2; tour++) {
+    // seulement à côté d'une face déjà trouvée (pas la route ni une voiture au loin)
+    const voisin = dilater(pris, W, H, Math.max(3, Math.round(Math.max(W, H) * 0.02)));
+    const avant = faces.length;
+    const libreT = new Uint8Array(N);
+    for (let i = 0; i < N; i++) libreT[i] = libre[i] && !pris[i] ? 1 : 0;
+    const restes = zones(libreT, W, H, N * 0.006).filter((z) => z.pixels.some((i) => voisin[i])).sort((a, b) => b.pixels.length - a.pixels.length).slice(0, tour ? 2 : 4);
+    if (globalThis.DEBUG_AFFINAGE) console.error('restes', tour, zones(libreT, W, H, N * 0.006).map((z) => [Math.round(z.cx), Math.round(z.cy), z.pixels.length, z.pixels.some((i) => voisin[i])].join(':')).join(' '));
+    for (const z of restes) {
+      const [x, y] = pointInterieur(z, W, H);
+      let choix = null;
+      // le point dans le morceau, et « pas ici » au milieu des faces voisines déjà trouvées
+      const pts = [[x, y, 1]];
+      for (const f of retenues) if (f.point) pts.push([f.point[0], f.point[1], 0]);
+      try {
+        for (const pr of await segmenter(photo, pts)) {
+          if (pr.score < 0.6) continue;
+          const o = nettoyer(pr.masque, W, H, x, y);
+          if (!o) continue;
+          let a = 0, semblable = 0, conflit = 0;
+          for (let i = 0; i < N; i++) {
+            if (!o[i]) continue;
+            a++;
+            if (pris[i] || interdit[i]) conflit++;
+            else if (libre[i]) semblable++;
+          }
+          if (globalThis.DEBUG_AFFINAGE) console.error('reste', x, y, 'score', pr.score.toFixed(2), 'aire', (a / N).toFixed(3), 'conflit', (conflit / a).toFixed(2), 'semblable', (semblable / a).toFixed(2));
+          if (a < N * 0.006 || a > N * 0.3 || conflit > a * 0.2 || semblable < a * 0.6) continue;
+          if (!choix || a > choix.a) choix = { o, a, semblable: semblable / a };
+        }
+      } catch (e) { /* on garde le morceau tel quel */ }
+      let o;
+      if (choix) o = choix.o;
+      else {
+        // le modèle ne sépare pas ce morceau : on prend la zone de tuiles semblables elle-même, lissée
+        if (z.pixels.length > N * 0.08) continue;
+        o = new Uint8Array(N);
+        for (const i of z.pixels) o[i] = 1;
+        const r = Math.max(2, Math.round(Math.max(W, H) / 250));
+        const plein = dilater(o, W, H, r);
+        const inv = new Uint8Array(N);
+        for (let i = 0; i < N; i++) inv[i] = plein[i] ? 0 : 1;
+        const ferme = dilater(inv, W, H, r);
+        for (let i = 0; i < N; i++) o[i] = !ferme[i] && !interdit[i] ? 1 : 0;
+      }
+      for (let i = 0; i < N; i++) if (o[i] && (pris[i] || interdit[i])) o[i] = 0;
+      const mes = mesuresContour(photo, o, ev);
+      if (globalThis.DEBUG_AFFINAGE) console.error('ajout proba', mes.proba.toFixed(2));
+      // plus bas que le bas du toit : route, voiture, terrasse
+      let basO = 0;
+      for (let i = N - 1; i >= 0; i--) if (o[i]) { basO = (i / W) | 0; break; }
+      if (basO > basToit + 0.08 * H) continue;
+      // un morceau coupé (sous une cheminée, entre deux faces) a une forme bizarre pour le tri toit / pas toit :
+      // s'il a la couleur des tuiles voisines et reste dans la hauteur du toit, on le garde
+      if (choix && mes.proba < 0.4 && choix.semblable < 0.75) continue;
+      const nf = { masque: o, aire: aire(o), point: [x, y], proba: Math.max(mes.proba, 0.5), mesures: mes, ajoute: true };
+      for (let i = 0; i < N; i++) if (o[i]) pris[i] = 1;
+      faces.push(nf);
+    }
+    if (faces.length === avant) break;
+  }
+
+  // 4. petits trous entre deux faces (sous une cheminée, au bord d'un morceau ajouté) :
+  // tuiles semblables restées libres, rattachées à la face qu'elles touchent le plus
+  const gardees = faces.filter((f) => f.proba >= 0.5);
+  const idx = new Int16Array(N).fill(-1);
+  gardees.forEach((f, k) => { for (let i = 0; i < N; i++) if (f.masque[i]) idx[i] = k; });
+  // les trous d'une face (lucarnes, fenêtres de toit retirées) restent des trous
+  const protege = new Uint8Array(N);
+  for (const f of gardees) {
+    const vide = new Uint8Array(N);
+    for (let i = 0; i < N; i++) vide[i] = f.masque[i] ? 0 : 1;
+    for (const z of zones(vide, W, H, 1)) {
+      if (z.pixels.length > N * 0.3) continue;
+      if (z.pixels.some((i) => { const x = i % W, y = (i / W) | 0; return x === 0 || y === 0 || x === W - 1 || y === H - 1; })) continue;
+      for (const i of z.pixels) protege[i] = 1;
+    }
+  }
+  const reste = new Uint8Array(N);
+  for (let i = 0; i < N; i++) if (libre[i] && idx[i] < 0 && !protege[i]) reste[i] = 1;
+  const r = Math.max(2, Math.round(Math.max(W, H) / 300));
+  for (const z of zones(reste, W, H, N * 0.0008)) {
+    if (z.pixels.length > N * 0.03) continue;
+    const touche = new Map();
+    let bas = 0;
+    for (const i of z.pixels) {
+      const x = i % W, y = (i / W) | 0;
+      if (y > bas) bas = y;
+      for (const [dx, dy] of [[r, 0], [-r, 0], [0, r], [0, -r]]) {
+        const xx = x + dx, yy = y + dy;
+        if (xx < 0 || yy < 0 || xx >= W || yy >= H) continue;
+        const k = idx[yy * W + xx];
+        if (k >= 0) touche.set(k, (touche.get(k) || 0) + 1);
+      }
+    }
+    if (!touche.size || bas > basToit + 0.08 * H) continue;
+    // assez de bord commun : pas une bande de mur qui frôle le toit
+    const tri = [...touche.entries()].sort((a, b) => b[1] - a[1]);
+    const [k, n] = tri[0];
+    if (n < Math.sqrt(z.pixels.length) * 0.5) continue;
+    // un morceau qui ne touche qu'une face et qui n'est pas minuscule : souvent le toit du voisin
+    const entre2 = tri.length > 1 && tri[1][1] >= Math.sqrt(z.pixels.length) * 0.2;
+    if (!entre2 && z.pixels.length > N * 0.002) continue;
+    const f = gardees[k];
+    for (const i of z.pixels) f.masque[i] = 1;
+    f.bouche = true;
+    if (globalThis.DEBUG_AFFINAGE) console.error('trou bouché', Math.round(z.cx), Math.round(z.cy), z.pixels.length, n);
+  }
+  // fentes entre deux faces et liseré au bord (rang d'égout, joint entre deux morceaux) : fermeture de l'ensemble
+  // du toit, puis 1 pixel de plus vers l'extérieur ; chaque pixel ajouté va à la face la plus proche
+  {
+    const r = Math.max(2, Math.round(Math.max(W, H) / 250));
+    const union = new Uint8Array(N);
+    for (let i = 0; i < N; i++) if (idx[i] >= 0 || gardees.some((f) => f.masque[i])) union[i] = 1;
+    const plein = dilater(union, W, H, r);
+    const inv = new Uint8Array(N);
+    for (let i = 0; i < N; i++) inv[i] = plein[i] ? 0 : 1;
+    const ferme = dilater(inv, W, H, r);
+    const bord = dilater(union, W, H, 1);
+    const cible = new Uint8Array(N);
+    for (let i = 0; i < N; i++) if (!union[i] && !ev.ciel[i] && !protege[i] && (!ferme[i] || bord[i])) cible[i] = 1;
+    // propagation depuis les faces (au plus r pas)
+    const lab2 = new Int16Array(N).fill(-1);
+    gardees.forEach((f, k) => { for (let i = 0; i < N; i++) if (f.masque[i]) lab2[i] = k; });
+    let front = [];
+    for (let i = 0; i < N; i++) if (lab2[i] >= 0) { const x = i % W; if ((x > 0 && cible[i - 1]) || (x < W - 1 && cible[i + 1]) || (i >= W && cible[i - W]) || (i < N - W && cible[i + W])) front.push(i); }
+    for (let pas = 0; pas < r + 1 && front.length; pas++) {
+      const suiv = [];
+      for (const i of front) {
+        const x = i % W;
+        for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) {
+          if (j < 0 || j >= N || !cible[j] || lab2[j] >= 0) continue;
+          lab2[j] = lab2[i]; gardees[lab2[i]].masque[j] = 1; gardees[lab2[i]].bouche = true; suiv.push(j);
+        }
+      }
+      front = suiv;
+    }
+  }
+  // poussière de pixels oubliés (ombre entre deux tuiles) dans une face complétée
+  for (const f of gardees) {
+    if (!f.bouche) continue;
+    delete f.bouche;
+    const vide = new Uint8Array(N);
+    for (let i = 0; i < N; i++) vide[i] = f.masque[i] ? 0 : 1;
+    for (const z of zones(vide, W, H, 1)) if (z.pixels.length < N * 0.0002) for (const i of z.pixels) f.masque[i] = 1;
+    f.aire = aire(f.masque);
+  }
 }
 
 function recouvrement(a, b) { let n = 0; for (let i = 0; i < a.length; i++) if (a[i] && b[i]) n++; return n; }

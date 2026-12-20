@@ -72,29 +72,39 @@ function morceaux(val, nSeries, n, b0 = 0, b1 = n) {
 // rapproche les rangs du haut, la période change donc le long de la face. On intègre 1/période.
 // val(a, b) : a = série (en travers), b = position le long de l'axe ; nSeries séries.
 function compterAxe(val, nSeries, N) {
-  const W = Math.max(24, Math.round(N * 0.3));
+  const W = Math.max(24, Math.round(N * 0.2));
   const fen = [];
-  for (let t = 0; ; t += N * 0.1) {
+  for (let t = 0; ; t += N * 0.07) {
     const a = Math.round(t), b = Math.min(N, a + W);
-    const p = periode(autocorrMoyenne(morceaux(val, nSeries, N, a, b), Math.floor(W / 2), Math.max(3, Math.round(W / 6))));
+    const p = periode(autocorrMoyenne(morceaux(val, nSeries, N, a, b), Math.floor(W / 2), Math.max(3, Math.round(W / 3))), 3, 0.06);
     fen.push({ c: (a + b) / 2, p });
     if (b >= N) break;
   }
   const ok = fen.filter((f) => f.p);
-  if (ok.length < Math.max(2, Math.ceil(fen.length / 3))) return null;
-  // période en tout point (interpolation entre fenêtres), puis positions des joints
-  const per = (x) => {
-    if (x <= ok[0].c) return ok[0].p.lag;
-    for (let i = 1; i < ok.length; i++) if (x <= ok[i].c) {
-      const f = (x - ok[i - 1].c) / (ok[i].c - ok[i - 1].c);
-      return ok[i - 1].p.lag * (1 - f) + ok[i].p.lag * f;
-    }
-    return ok[ok.length - 1].p.lag;
-  };
+  if (ok.length < Math.max(2, Math.ceil(fen.length / 4))) return null;
+  // la fréquence des rangs (1 / période) varie à peu près linéairement le long de la face (perspective) :
+  // droite ajustée (pondérée par la netteté, les fenêtres aberrantes écartées), puis intégrée
+  let garde = ok.map(() => true), a0 = 1 / ok[0].p.lag, a1 = 0;
+  for (let it = 0; it < 3; it++) {
+    let sw = 0, sx = 0, sy = 0, sxx = 0, sxy = 0;
+    ok.forEach((f, k) => {
+      if (!garde[k]) return;
+      const w = f.p.force, x = f.c, y = 1 / f.p.lag;
+      sw += w; sx += w * x; sy += w * y; sxx += w * x * x; sxy += w * x * y;
+    });
+    const det = sw * sxx - sx * sx;
+    if (sw <= 0) break;
+    if (Math.abs(det) < 1e-9) { a0 = sy / sw; a1 = 0; } else { a1 = (sw * sxy - sx * sy) / det; a0 = (sy - a1 * sx) / sw; }
+    const g2 = ok.map((f) => { const pr = a0 + a1 * f.c; return pr > 0 && Math.abs(1 / f.p.lag - pr) / pr < 0.25; });
+    if (g2.filter(Boolean).length < 2) break;
+    garde = g2;
+  }
+  const fMin = 1 / (W / 2), fMax = 1 / 2.5;
   let n = 0;
   const cumul = new Float64Array(N + 1);
-  for (let x = 0; x < N; x++) { n += 1 / per(x + 0.5); cumul[x + 1] = n; }
-  const force = ok.reduce((s, f) => s + f.p.force, 0) / ok.length;
+  for (let x = 0; x < N; x++) { n += Math.min(fMax, Math.max(fMin, a0 + a1 * (x + 0.5))); cumul[x + 1] = n; }
+  const gardes = ok.filter((f, k) => garde[k]);
+  const force = gardes.reduce((s, f) => s + f.p.force, 0) / (gardes.length || 1);
   return { n, force, cumul, lagMoyen: N / n, fenetres: fen.length, fenetresOk: ok.length };
 }
 

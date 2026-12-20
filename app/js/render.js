@@ -97,8 +97,34 @@ function construireCouverture(pan, tuile, tex, ppm, seed) {
       const segW = j[k1] - j[k0];
       const dw = segW * sx;
       ctx.drawImage(tex.img, j[k0], row.y0, segW, row.y1 - row.y0, x, y0, dw + 0.5, pu + 0.5);
+      // chaque tuile un peu différente (cuisson, patine) : sans ça, le toit a l'air imprimé
+      for (let k = k0; k < k1; k++) {
+        const t = (rand() - 0.5) * 0.16;
+        ctx.fillStyle = t < 0 ? `rgba(0,0,0,${-t})` : `rgba(255,240,225,${t * 0.6})`;
+        ctx.fillRect(x + (j[k] - j[k0]) * sx, y0, (j[k + 1] - j[k]) * sx + 0.5, pu + 0.5);
+      }
       x += dw;
     }
+  }
+  // relief : le nez de chaque rang fait de l'ombre sur le rang du dessous, et accroche la lumière
+  for (let r = -nBas; r < nHaut; r++) {
+    const yNez = yEgout - r * pu;
+    const hO = Math.max(2, pu * 0.22);
+    const ombre = ctx.createLinearGradient(0, yNez, 0, yNez + hO);
+    ombre.addColorStop(0, 'rgba(0,0,0,0.5)'); ombre.addColorStop(0.35, 'rgba(0,0,0,0.22)'); ombre.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = ombre;
+    ctx.fillRect(0, yNez, W, hO);
+    const hL = Math.max(1, pu * 0.07);
+    const lum = ctx.createLinearGradient(0, yNez - hL, 0, yNez);
+    lum.addColorStop(0, 'rgba(255,245,235,0)'); lum.addColorStop(1, 'rgba(255,245,235,0.14)');
+    ctx.fillStyle = lum;
+    ctx.fillRect(0, yNez - hL, W, hL);
+    // le haut de chaque rang passe sous le rang du dessus : un peu plus sombre
+    const hH = pu * 0.25;
+    const haut = ctx.createLinearGradient(0, yNez - pu, 0, yNez - pu + hH);
+    haut.addColorStop(0, 'rgba(0,0,0,0.12)'); haut.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = haut;
+    ctx.fillRect(0, yNez - pu, W, hH);
   }
   // faîtage simplifié (pas sur une croupe)
   if (pan.forme !== 'triangle' && pan.faitage !== false) {
@@ -192,6 +218,8 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   const W = photo.width, H = photo.height;
   const src = photo.getContext('2d').getImageData(0, 0, W, H).data;
   const couleur = new Float32Array(W * H * 3);
+  // couleur de la nouvelle tuile sans son relief (nuances d'une tuile à l'autre seulement), pour le rendu « relief de la photo »
+  const couleurFlou = new Float32Array(W * H * 3);
   const alpha = new Float32Array(W * H);
   const panIdx = new Int16Array(W * H).fill(-1);
   const echant = new Float32Array(3), echant2 = new Float32Array(3);
@@ -265,6 +293,9 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
         }
         const o = i * 3;
         couleur[o] = echant[0]; couleur[o + 1] = echant[1]; couleur[o + 2] = echant[2];
+        const lf = Math.min(l0 + 3, niveaux.length - 1), sf = 2 ** lf;
+        echantillon(niveaux[lf], u / sf, v / sf, echant2, 0);
+        couleurFlou[o] = echant2[0]; couleurFlou[o + 1] = echant2[1]; couleurFlou[o + 2] = echant2[2];
         alpha[i] = Math.max(alpha[i] * (1 - a), a);
         if (a > 0.5) panIdx[i] = p;
       }
@@ -274,9 +305,12 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   // lumière : luminance basse fréquence de la photo d'origine, pan par pan
   const L = new Float32Array(W * H);
   for (let i = 0; i < W * H; i++) L[i] = 0.299 * src[i * 4] + 0.587 * src[i * 4 + 1] + 0.114 * src[i * 4 + 2];
-  const ratio = new Float32Array(W * H).fill(1);
-  const sigma = Math.max(4, Math.max(W, H) / 160);
+  const ratio = new Float32Array(W * H).fill(-1);
+  const relief = new Float32Array(W * H).fill(1);
+  const sigmaRelief = Math.max(3, Math.max(W, H) / 120);
+  const sigma = Math.max(6, Math.max(W, H) / 90);
   let lumToit = 0, nToit = 0;
+  const valsL = [];
   for (let p = 0; p < pans.length; p++) {
     const mk = new Float32Array(W * H);
     let n = 0;
@@ -291,14 +325,36 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
     const Lm = new Float32Array(W * H);
     for (let i = 0; i < W * H; i++) Lm[i] = L[i] * mk[i];
     const num = flou(Lm, W, H, sigma), den = flou(mk, W, H, sigma);
-    const vals = [];
-    for (let i = 0; i < W * H; i++) if (mk[i] && (i % 7 === 0)) vals.push(num[i] / (den[i] + 1e-4));
-    const ref = mediane(vals) || 1;
-    for (let i = 0; i < W * H; i++) {
-      if (alpha[i] > 0 && (panIdx[i] === p || (panIdx[i] === -1 && den[i] > 0.05))) {
-        ratio[i] = Math.min(Math.max(num[i] / (den[i] + 1e-4) / ref, 0.35), 1.5);
+    {
+      // relief : clair-obscur des tuiles en place (rangs, ondes, joints), sans les grandes taches (mousse)
+      const mkR = new Float32Array(W * H), LmR = new Float32Array(W * H);
+      for (let i = 0; i < W * H; i++) if (panIdx[i] === p) { mkR[i] = 1; LmR[i] = L[i]; }
+      const nR = flou(LmR, W, H, sigmaRelief), dR = flou(mkR, W, H, sigmaRelief);
+      for (let i = 0; i < W * H; i++) {
+        if (alpha[i] > 0 && (panIdx[i] === p || (panIdx[i] === -1 && dR[i] > 0.05))) {
+          const base = nR[i] / (dR[i] + 1e-4);
+          relief[i] = Math.min(Math.max(L[i] / (base + 1), 0.25), 1.9);
+        }
       }
+    }
+    for (let i = 0; i < W * H; i++) {
+      if (mk[i] && i % 7 === 0) valsL.push(num[i] / (den[i] + 1e-4));
+      if (alpha[i] > 0 && (panIdx[i] === p || (panIdx[i] === -1 && den[i] > 0.05))) ratio[i] = num[i] / (den[i] + 1e-4);
       if (mk[i]) { lumToit += L[i]; nToit++; }
+    }
+  }
+  // une seule référence pour tout le toit : un pan à l'ombre reste à l'ombre, et deux morceaux
+  // du même pan (de part et d'autre d'une cheminée) gardent la même teinte
+  const refL = mediane(valsL) || 1;
+  for (let i = 0; i < W * H; i++) ratio[i] = ratio[i] < 0 ? 1 : Math.min(Math.max(ratio[i] / refL, 0.45), 1.35);
+  // coloris gris (ardoise, anthracite…) : les photos fabricant ont souvent une dominante (ciel, herbe) qui
+  // donnerait un toit vert ou bleu ; on garde un gris presque neutre
+  if (/ardois|anthrac|noir|gris|graphit|schiste|ardoise/i.test(`${tuile.coloris || ''} ${colorisId}`)) {
+    for (const buf of [couleur, couleurFlou]) {
+      for (let o = 0; o < buf.length; o += 3) {
+        const m = (buf[o] + buf[o + 1] + buf[o + 2]) / 3;
+        buf[o] = m + (buf[o] - m) * 0.25; buf[o + 1] = m + (buf[o + 1] - m) * 0.25; buf[o + 2] = m + (buf[o + 2] - m) * 0.25 + 0.012 * m;
+      }
     }
   }
   const [tr, tg, tb] = tex.moyenne;
@@ -307,12 +363,17 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   // exposition automatique : à mi-chemin (géométrique) entre la photo fabricant et la photo du toit
   const expoAuto = Math.min(Math.max(Math.sqrt(lumPhoto / lumTex), 0.55), 1.1);
 
-  return { W, H, src, couleur, alpha, ratio, expoAuto, seed: hash(colorisId) };
+  return { W, H, src, couleur, couleurFlou, relief, alpha, ratio, expoAuto, seed: hash(colorisId) };
 }
 
 // Compose le rendu final avec les réglages { exposition, saturation, lumiere } (1 = neutre)
+// mode « relief » (par défaut) : couleur et nuances de la nouvelle tuile sur le relief des tuiles en place (très réaliste,
+// la forme reste celle d'aujourd'hui) ; mode « pose » : la nouvelle tuile dessinée rang par rang (change aussi la forme)
 export function composer(calques, reglages, cible) {
-  const { W, H, src, couleur, alpha, ratio, expoAuto } = calques;
+  const { W, H, src, alpha, ratio, expoAuto } = calques;
+  const pose = reglages.mode === 'pose';
+  const couleur = pose ? calques.couleur : calques.couleurFlou;
+  const relief = calques.relief;
   const expo = expoAuto * (reglages.exposition ?? 1);
   const sat = reglages.saturation ?? 0.9;
   const force = reglages.lumiere ?? 1;
@@ -327,7 +388,7 @@ export function composer(calques, reglages, cible) {
       d[o] = src[o]; d[o + 1] = src[o + 1]; d[o + 2] = src[o + 2]; d[o + 3] = 255;
       continue;
     }
-    const k = Math.pow(ratio[i], force) * expo;
+    const k = Math.pow(ratio[i], force) * expo * (pose ? 1 : Math.pow(relief[i], 1.15));
     let r = couleur[i * 3] * k, g = couleur[i * 3 + 1] * k, b = couleur[i * 3 + 2] * k;
     const gr = (r + g + b) / 3;
     const bruit = (rand() - 0.5) * 4;

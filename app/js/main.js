@@ -803,10 +803,25 @@ function ouvrirTuile() {
   $('#r-expo').value = Math.round((r.exposition ?? 1) * 100);
   $('#r-sat').value = Math.round((r.saturation ?? 0.9) * 100);
   $('#r-lum').value = Math.round((r.lumiere ?? 1) * 100);
+  majMode();
   majSorties();
   if (ch.colorisId) lancerRendu();
   else $('#aide-rendu').textContent = 'Choisissez une tuile et un coloris ci-dessous.';
 }
+
+// relief (par défaut) : couleur et nuances de la tuile choisie sur les vraies ombres du toit en photo ;
+// pose : la tuile choisie dessinée rang par rang (sa forme à elle, moins réaliste)
+function majMode() {
+  const mode = (ch.rendu && ch.rendu.mode) || 'relief';
+  $$('#mode-rendu button').forEach((b) => b.classList.toggle('actif', b.dataset.mode === mode));
+  $('#aide-mode').textContent = mode === 'relief'
+    ? 'Le plus réaliste : la couleur et les nuances de la tuile choisie, sur les vraies ombres du toit. La forme reste celle des tuiles d\'aujourd\'hui.'
+    : 'La tuile choisie est posée rang par rang, avec sa propre forme : utile quand on change de type de tuile (plate → à emboîtement…).';
+}
+$$('#mode-rendu button').forEach((b) => b.addEventListener('click', () => {
+  ch.rendu = { ...(ch.rendu || {}), mode: b.dataset.mode }; sauver(); majMode();
+  if (calques) composer(calques, ch.rendu, canvasApres);
+}));
 
 function cleRendu() {
   const t = tuileCourante();
@@ -869,7 +884,7 @@ for (const [sel, cle] of [['#r-expo', 'exposition'], ['#r-sat', 'saturation'], [
   });
 }
 $('#btn-reset-rendu').addEventListener('click', () => {
-  ch.rendu = { exposition: 1, saturation: 0.9, lumiere: 1 }; sauver(); ouvrirTuile();
+  ch.rendu = { exposition: 1, saturation: 0.9, lumiere: 1, mode: (ch.rendu && ch.rendu.mode) || 'relief' }; sauver(); ouvrirTuile();
 });
 
 // curseur avant/après
