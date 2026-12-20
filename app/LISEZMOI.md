@@ -5,8 +5,9 @@ Appli web pour téléphone, sans compte et sans serveur : tout tourne dans le na
 1. **Photo** du toit (appareil photo ou galerie).
 2. **Pans** : le couvreur place les coins de chaque pan (rectangle, trapèze ou croupe), saisit largeur et rampant, et entoure les zones à garder (lucarnes, cheminées).
 3. **Tuile** : choix du coloris, rendu avant/après avec un curseur. Deux modes, pas d'IA générative :
-   - « Relief du toit actuel » (par défaut) : on garde le relief, les ombres et la mousse de la photo et on change la couleur
-     par celle du coloris choisi. C'est le plus réaliste quand la nouvelle tuile a une forme proche de l'ancienne.
+   - « Relief du toit actuel » (par défaut) : on garde le dessin des tuiles et la lumière de la photo, et on change la couleur
+     par celle, unie, du coloris choisi. La lumière d'un pan est très lissée (seulement les grands dégradés), pour ne pas
+     garder les coulures et la mousse de l'ancien toit. C'est le plus réaliste quand la nouvelle tuile a une forme proche de l'ancienne.
    - « Nouvelle forme de tuile » : la vraie tuile (motif tiré de la photo fabricant) est posée à l'échelle par homographie,
      avec la lumière de la photo d'origine.
 4. **Métré** : rangées, tuiles, accessoires, liteaux, contre-liteaux, chevrons, écran. Code classique (`js/calc.js`). Valeurs des fiches Terreal et Koramic (`js/catalog.js`), toutes modifiables dans l'appli.

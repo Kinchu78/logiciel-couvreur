@@ -308,7 +308,8 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   const ratio = new Float32Array(W * H).fill(-1);
   const relief = new Float32Array(W * H).fill(1);
   const sigmaRelief = Math.max(3, Math.max(W, H) / 120);
-  const sigma = Math.max(6, Math.max(W, H) / 90);
+  // lumière d'un pan : seulement les grands dégradés (soleil, ombre portée), pas les coulures ni la mousse de l'ancien toit
+  const sigma = Math.max(10, Math.max(W, H) / 30);
   let lumToit = 0, nToit = 0;
   const valsL = [];
   for (let p = 0; p < pans.length; p++) {
@@ -321,7 +322,16 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
     const echL = [];
     for (let i = 0; i < W * H; i += 5) if (mk[i]) echL.push(L[i]);
     const medL = mediane(echL) || 1;
-    for (let i = 0; i < W * H; i++) if (mk[i] && (L[i] < medL * 0.55 || L[i] > medL * 1.7)) mk[i] = 0;
+    for (let i = 0; i < W * H; i++) if (mk[i] && (L[i] < medL * 0.7 || L[i] > medL * 1.4)) mk[i] = 0;
+    // le bord du pan (rive, égout, solin) n'est pas la lumière du toit : sans cela, une bande d'ombre le long des rives
+    {
+      const pm = new Float32Array(W * H);
+      for (let i = 0; i < W * H; i++) if (panIdx[i] === p) pm[i] = 1;
+      const e = flou(pm, W, H, sigma * 0.25);
+      let reste = 0;
+      for (let i = 0; i < W * H; i++) if (mk[i] && e[i] > 0.97) reste++;
+      if (reste > n * 0.2) for (let i = 0; i < W * H; i++) if (e[i] <= 0.97) mk[i] = 0;
+    }
     const Lm = new Float32Array(W * H);
     for (let i = 0; i < W * H; i++) Lm[i] = L[i] * mk[i];
     const num = flou(Lm, W, H, sigma), den = flou(mk, W, H, sigma);
@@ -354,6 +364,23 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
       for (let o = 0; o < buf.length; o += 3) {
         const m = (buf[o] + buf[o + 1] + buf[o + 2]) / 3;
         buf[o] = m + (buf[o] - m) * 0.25; buf[o + 1] = m + (buf[o + 1] - m) * 0.25; buf[o + 2] = m + (buf[o + 2] - m) * 0.25 + 0.012 * m;
+      }
+    }
+  }
+  // rendu « relief » : la lumière et le dessin des tuiles viennent de la photo ; la couleur de la nouvelle tuile
+  // doit donc être unie. Les taches claires / sombres de la texture fabricant, posées sans être calées sur les
+  // vraies tuiles, faisaient des marbrures et des bandes d'ombre : on n'en garde qu'une légère nuance de teinte.
+  {
+    let mr = 0, mg = 0, mb = 0, n = 0;
+    for (let i = 0; i < W * H; i++) if (alpha[i] > 0.5) { mr += couleurFlou[i * 3]; mg += couleurFlou[i * 3 + 1]; mb += couleurFlou[i * 3 + 2]; n++; }
+    if (n) {
+      mr /= n; mg /= n; mb /= n;
+      for (let i = 0; i < W * H; i++) {
+        if (alpha[i] <= 0) continue;
+        const o = i * 3;
+        const dr = couleurFlou[o] - mr, dg = couleurFlou[o + 1] - mg, db = couleurFlou[o + 2] - mb;
+        const dl = (dr + dg + db) / 3;
+        couleurFlou[o] = mr + (dr - dl) * 0.3; couleurFlou[o + 1] = mg + (dg - dl) * 0.3; couleurFlou[o + 2] = mb + (db - dl) * 0.3;
       }
     }
   }

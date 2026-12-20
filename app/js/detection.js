@@ -511,12 +511,18 @@ async function affinerFaces(photo, faces, ev) {
     // 1. objets qui ne ressemblent pas aux tuiles dans la face
     const loin = new Uint8Array(N);
     for (let i = 0; i < N; i++) if (m[i] && distTuile(lab, i, st) > 1.9) loin[i] = 1;
-    const objets = zones(loin, W, H, Math.max(30, aireF * 0.0015));
+    // une cheminée en briques donne des pixels « loin » éparpillés : on les relie (1 pixel) avant de compter
+    const loinR = dilater(loin, W, H, 1);
+    for (let i = 0; i < N; i++) loinR[i] = loinR[i] && m[i] ? 1 : 0;
+    // d'abord les taches telles quelles (fenêtres, lucarnes), puis les taches reliées (cheminée en briques)
+    const minObj = Math.max(30, aireF * 0.0015);
+    const objets1 = zones(loin, W, H, minObj).sort((a, b) => b.pixels.length - a.pixels.length).slice(0, 14);
+    const objets2 = zones(loinR, W, H, minObj).sort((a, b) => b.pixels.length - a.pixels.length).slice(0, 6);
+    const objets = [...objets1, ...objets2];
     if (globalThis.DEBUG_AFFINAGE) console.error('face', aireF, 's', st.s.toFixed(1), 'loin', aire(loin), 'objets', objets.length);
     const retirer = new Uint8Array(N);
-    objets.sort((a, b) => b.pixels.length - a.pixels.length);
-    for (const z of objets.slice(0, 16)) {
-      if (z.pixels.every((i) => retirer[i])) continue;
+    for (const z of objets) {
+      if (z.pixels.filter((i) => !retirer[i]).length < minObj) continue;
       const [x, y] = pointInterieur(z, W, H);
       let choix = null;
       try {
@@ -536,6 +542,8 @@ async function affinerFaces(photo, faces, ev) {
       if (choix) for (let i = 0; i < N; i++) if (choix.o[i]) retirer[i] = 1;
     }
     const retirerL = dilater(retirer, W, H, Math.max(1, Math.round(Math.max(W, H) / 500)));
+    // un objet retiré (lucarne, fenêtre, cheminée) ne doit pas revenir par les étapes suivantes
+    for (let i = 0; i < N; i++) if (retirerL[i]) interdit[i] = 1;
     // trous du contour (lucarnes, fenêtres que le modèle a déjà laissées de côté) : on n'y touche pas
     const vide = new Uint8Array(N);
     for (let i = 0; i < N; i++) vide[i] = m[i] ? 0 : 1;
@@ -687,7 +695,7 @@ async function affinerFaces(photo, faces, ev) {
     const ferme = dilater(inv, W, H, r);
     const bord = dilater(union, W, H, 1);
     const cible = new Uint8Array(N);
-    for (let i = 0; i < N; i++) if (!union[i] && !ev.ciel[i] && !protege[i] && (!ferme[i] || bord[i])) cible[i] = 1;
+    for (let i = 0; i < N; i++) if (!union[i] && !ev.ciel[i] && !interdit[i] && !protege[i] && (!ferme[i] || bord[i])) cible[i] = 1;
     // propagation depuis les faces (au plus r pas)
     const lab2 = new Int16Array(N).fill(-1);
     gardees.forEach((f, k) => { for (let i = 0; i < N; i++) if (f.masque[i]) lab2[i] = k; });
