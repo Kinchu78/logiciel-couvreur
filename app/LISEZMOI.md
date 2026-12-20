@@ -52,7 +52,12 @@ cd app && python3 -m http.server 8080
 - Affinage des contours (`affinerFaces` dans `detection.js`) : couleur moyenne des tuiles de chaque face, puis
   - retrait des objets posés sur le toit (fenêtres de toit, lucarnes, cheminées) quand SAM confirme leur contour ;
   - extension des bords vers les tuiles de même couleur oubliées par SAM (sans remplir les trous des lucarnes) ;
-  - ajout des morceaux de toit oubliés qui touchent une face (sous une cheminée, partie à l'ombre).
+  - ajout des morceaux de toit oubliés qui touchent une face (sous une cheminée, partie à l'ombre) ;
+  - lucarnes entières retirées : une fenêtre trouvée, le modèle est relancé avec des points autour pour prendre tout le devant ;
+  - gouttière repérée (plus forte marche de luminosité sous les derniers rangs, droite passant par le plus de points) :
+    une face qui déborde sur le mur est coupée là (si le bas est d'une autre couleur ou plus lisse que le haut),
+    et les derniers rangs au-dessus de la gouttière sont ajoutés ;
+  - toit en chantier (tuiles + liteaux neufs) : deux couleurs de « tuile » gardées pour la même face.
 
 ## Grand catalogue de tuiles
 
