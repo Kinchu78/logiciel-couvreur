@@ -1,5 +1,5 @@
 // Hors ligne : l'appli et les textures sont gardées sur le téléphone après la première visite.
-const VERSION = 'avantoit-v9';
+const VERSION = 'avantoit-v10';
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll([
     './', 'index.html', 'css/style.css', 'js/main.js', 'js/catalog.js', 'js/catalogue-wb.js', 'js/calc.js', 'js/geom.js',
