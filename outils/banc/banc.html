@@ -132,6 +132,8 @@ window.lancer = async (sc) => {
         const cible = document.createElement('canvas');
         composer(calques, sc.reglages || {}, cible);
         res.complet = cible.toDataURL('image/jpeg', 0.88);
+        composer(calques, { ...(sc.reglages || {}), mode: 'pose' }, cible);
+        res.pose = cible.toDataURL('image/jpeg', 0.88);
       }
     }
   }
