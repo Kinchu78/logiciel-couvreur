@@ -13,17 +13,41 @@
 <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <defs>
+    <g id="i-photo" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h3l1.6-2.5h6.8L17 8h3a1.5 1.5 0 0 1 1.5 1.5v8A1.5 1.5 0 0 1 20 19H4a1.5 1.5 0 0 1-1.5-1.5v-8A1.5 1.5 0 0 1 4 8z"/><circle cx="12" cy="13.2" r="3.5"/></g>
+    <g id="i-toit" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12.5 12 5l9 7.5M6 10.5V19h12v-8.5"/></g>
+    <g id="i-tuile" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 5h16v5H4zM4 10v5h5v-5M9 10v5h6v-5M15 10v5h5v-5M6.5 15v4h11v-4M12 15v4"/></g>
+    <g id="i-regle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15.5 15.5 3 21 8.5 8.5 21zM7 11.5l2 2M10.5 8l2 2M14 4.5l2 2"/></g>
+    <g id="i-envoi" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 15V4M8 7.5 12 3.5l4 4M5 12v7.5h14V12"/></g>
+    <g id="i-plus" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></g>
+    <g id="i-poubelle" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5M10 10.5v6M14 10.5v6"/></g>
+    <g id="i-suite" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></g>
+    <g id="i-retour" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></g>
+    <g id="i-viser" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8V4h4M16 4h4v4M20 16v4h-4M8 20H4v-4M7.5 13 12 9l4.5 4"/></g>
+    <g id="i-pdf" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3.5h8l4 4v13H6zM14 3.5v4h4M9 12h6M9 15.5h6"/></g>
+    <g id="i-tableau" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 5h16v14H4zM4 9.5h16M4 14.2h16M10 5v14"/></g>
+    <g id="i-copier" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M9 8.5h10.5V20H9zM5 15.5V4h10.5"/></g>
+    <g id="i-plein" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"/></g>
+    <g id="i-reprendre" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12a7 7 0 1 0 2.2-5.1M7 3v4h4"/></g>
+    <g id="i-bas" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v13M6.5 12.5 12 18l5.5-5.5"/></g>
+  </defs>
+</svg>
 
 <!-- Accueil : liste des chantiers -->
 <section id="vue-accueil" class="vue">
   <header class="entete-accueil">
     <img src="img/logo-entete.svg" alt="AvanToit" class="logo">
+    <p>La photo du toit, la nouvelle tuile et le métré.</p>
   </header>
   <main class="contenu">
-    <button id="btn-nouveau" class="btn btn-principal btn-large">+ Nouveau chantier</button>
+    <button id="btn-nouveau" class="btn btn-principal btn-large"><svg class="ic" aria-hidden="true"><use href="#i-plus"/></svg> Nouveau chantier</button>
     <h2 class="titre-liste">Mes chantiers</h2>
     <ul id="liste-chantiers" class="liste-chantiers"></ul>
-    <p id="aucun-chantier" class="vide">Aucun chantier pour l'instant. Commencez par une photo du toit.</p>
+    <div id="aucun-chantier" class="vide carte">
+      <span class="rond"><svg class="ic" aria-hidden="true"><use href="#i-toit"/></svg></span>
+      <p>Aucun chantier pour l'instant. Commencez par une photo du toit.</p>
+    </div>
     <p class="mention">Tout reste sur ce téléphone : rien n'est envoyé sur internet.</p>
     <p class="mention">© 2026 AvanToit. Tous droits réservés.</p>
   </main>
@@ -32,20 +56,21 @@
 <!-- Chantier : 5 étapes -->
 <section id="vue-chantier" class="vue" hidden>
   <header class="entete">
-    <button id="btn-retour" class="btn-icone" aria-label="Retour aux chantiers">‹</button>
+    <button id="btn-retour" class="btn-icone" aria-label="Retour aux chantiers"><svg class="ic" aria-hidden="true"><use href="#i-retour"/></svg></button>
     <h1 id="titre-chantier">Chantier</h1>
     <span id="etat-sauvegarde" class="etat-sauvegarde"></span>
   </header>
   <nav class="etapes" id="etapes">
-    <button data-etape="photo">1. Photo</button>
-    <button data-etape="pans">2. Pans</button>
-    <button data-etape="tuile">3. Tuile</button>
-    <button data-etape="metre">4. Métré</button>
-    <button data-etape="export">5. Export</button>
+    <button data-etape="photo"><i>1</i>Photo</button>
+    <button data-etape="pans"><i>2</i>Pans</button>
+    <button data-etape="tuile"><i>3</i>Tuile</button>
+    <button data-etape="metre"><i>4</i>Métré</button>
+    <button data-etape="export"><i>5</i>Export</button>
   </nav>
 
   <!-- Étape 1 : photo -->
   <div class="etape contenu" data-etape="photo">
+    <div class="carte">
     <label class="champ">Nom du chantier
       <input id="ch-nom" type="text" placeholder="Ex. : Maison Dupont">
     </label>
@@ -55,13 +80,15 @@
     <label class="champ">Adresse
       <input id="ch-adresse" type="text" placeholder="Adresse du chantier">
     </label>
-    <label class="btn btn-principal btn-large btn-fichier">
-      📷 Prendre ou choisir la photo du toit
+    </div>
+    <img id="apercu-photo" class="apercu" alt="" hidden>
+    <label class="btn-photo btn-fichier" id="zone-photo">
+      <span class="rond"><svg class="ic" aria-hidden="true"><use href="#i-photo"/></svg></span>
+      <b>Prendre ou choisir la photo du toit</b>
+      <span>Le toit en entier, de face, sans trop de contre-jour.</span>
       <input id="ch-photo" type="file" accept="image/*">
     </label>
-    <p class="aide">Conseil : prenez le toit en entier, de face, sans trop de contre-jour.</p>
-    <img id="apercu-photo" class="apercu" alt="" hidden>
-    <button class="btn btn-principal suivant" data-vers="pans" hidden id="btn-vers-pans">Placer les pans →</button>
+    <button class="btn btn-principal suivant" data-vers="pans" hidden id="btn-vers-pans">Placer les pans <svg class="ic" aria-hidden="true"><use href="#i-suite"/></svg></button>
   </div>
 
   <!-- Étape 2 : pans -->
@@ -72,16 +99,16 @@
     </div>
     <div class="contenu">
       <div class="rangee-boutons" id="outils-detection">
-        <button class="btn btn-principal" id="btn-toutes-faces">✨ Trouver toutes les faces</button>
-        <button class="btn" id="btn-detecter">✨ Trouver une face</button>
+        <button class="btn btn-principal" id="btn-toutes-faces"><svg class="ic" aria-hidden="true"><use href="#i-viser"/></svg> Trouver toutes les faces</button>
+        <button class="btn" id="btn-detecter">Trouver une face</button>
         <button class="btn" id="btn-autre-contour" hidden>Autre contour</button>
-        <button class="btn" id="btn-retirer-lucarne" hidden>✨ Enlever une lucarne</button>
+        <button class="btn" id="btn-retirer-lucarne" hidden>Enlever une lucarne</button>
         <button class="btn btn-danger" id="btn-effacer-contour" hidden>Effacer le contour</button>
       </div>
       <p class="etat-detection" id="etat-detection" hidden></p>
       <div class="puces" id="puces-pans"></div>
       <p class="aide" id="aide-pans"></p>
-      <div id="reglages-pan">
+      <div id="reglages-pan" class="carte">
         <div class="segment" id="forme-pan">
           <button data-forme="rectangle">Rectangle</button>
           <button data-forme="trapeze">Trapèze</button>
@@ -109,7 +136,7 @@
           <button class="btn btn-danger" id="btn-suppr-pan">Supprimer ce pan</button>
         </div>
       </div>
-      <button class="btn btn-principal suivant" data-vers="tuile">Choisir la tuile →</button>
+      <button class="btn btn-principal suivant" data-vers="tuile">Choisir la tuile <svg class="ic" aria-hidden="true"><use href="#i-suite"/></svg></button>
     </div>
   </div>
 
@@ -118,7 +145,7 @@
     <div class="comparateur" id="comparateur">
       <canvas id="rendu-apres"></canvas>
       <div class="avant-clip" id="avant-clip"><canvas id="rendu-avant"></canvas></div>
-      <div class="separateur" id="separateur"><span>◀ ▶</span></div>
+      <div class="separateur" id="separateur"><span><svg viewBox="0 0 28 16" width="28" height="16"><path d="M9 3 4 8l5 5M19 3l5 5-5 5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg></span></div>
       <span class="etiquette gauche">Avant</span><span class="etiquette droite">Après</span>
       <div class="attente" id="attente" hidden><div class="roue"></div><span>Pose des tuiles…</span></div>
     </div>
@@ -141,13 +168,63 @@
         <button class="btn" id="btn-img-apres">Image « après »</button>
         <button class="btn" id="btn-img-duo">Image avant / après</button>
       </div>
-      <button class="btn btn-principal suivant" data-vers="metre">Calculer les matériaux →</button>
+      <button class="btn btn-principal suivant" data-vers="metre">Calculer les matériaux <svg class="ic" aria-hidden="true"><use href="#i-suite"/></svg></button>
     </div>
   </div>
 
   <!-- Étape 4 : métré -->
   <div class="etape contenu" data-etape="metre">
-    <label class="champ">Tuile
+    <h3>Le toit en 3D</h3>
+    <section class="carte carte-3d" id="carte-3d">
+      <div id="vue3d" class="vue3d">
+        <span class="aide-3d">Tournez avec un doigt, zoomez avec deux</span>
+        <button class="btn-plein" id="t-plein" aria-label="Plein écran"><svg class="ic" aria-hidden="true"><use href="#i-plein"/></svg></button>
+      </div>
+      <div class="segment vues-3d" id="t-vues">
+        <button data-vue="trois-quarts" class="actif">Biais</button>
+        <button data-vue="face">Face</button>
+        <button data-vue="cote">Côté</button>
+        <button data-vue="dessus">Dessus</button>
+      </div>
+      <div class="corps-carte">
+        <div class="chiffres" id="t-chiffres"></div>
+        <label class="champ">Type de toit <select id="t-type"></select></label>
+        <div class="grille-2">
+          <label class="champ">Longueur à l'égout (m) <input data-toit="longueur" type="text" inputmode="decimal"></label>
+          <label class="champ"><span id="t-largeur-lib">Largeur du pignon (m)</span> <input data-toit="largeur" type="text" inputmode="decimal"></label>
+          <label class="champ"><span id="t-rampant-lib">Rampant (m)</span> <input data-toit="rampant" type="text" inputmode="decimal"></label>
+          <label class="champ" data-pour="croupettes">Rampant de la croupette (m) <input data-toit="rampantCroupette" type="text" inputmode="decimal"></label>
+          <label class="champ" data-pour="brisis">Rampant du brisis (m) <input data-toit="rampantBrisis" type="text" inputmode="decimal"></label>
+          <label class="champ" data-pour="brisis">Pente du brisis (°) <input data-toit="penteBrisis" type="text" inputmode="decimal"></label>
+          <label class="champ" data-pour="L">Avancée de l'aile (m) <input data-toit="aileLongueur" type="text" inputmode="decimal"></label>
+          <label class="champ" data-pour="L">Largeur de l'aile (m) <input data-toit="aileLargeur" type="text" inputmode="decimal"></label>
+          <label class="champ" data-pour="L">Place de l'aile
+            <select data-toit-choix="ailePosition"><option value="gauche">À gauche</option><option value="milieu">Au milieu</option><option value="droite">À droite</option></select></label>
+          <label class="champ">Hauteur à l'égout (m) <input data-toit="hauteurEgout" type="text" inputmode="decimal"></label>
+          <label class="champ">Débord du toit (m) <input data-toit="debord" type="text" inputmode="decimal"></label>
+        </div>
+        <p class="aide" id="t-info"></p>
+        <h4>Sur le toit</h4>
+        <div class="compteurs" id="t-compteurs">
+          <div data-compte="lucarnes"><span>Lucarnes</span></div>
+          <div data-compte="cheminees"><span>Cheminées</span></div>
+          <div data-compte="velux"><span>Velux</span></div>
+          <div data-compte="panneaux"><span>Panneaux solaires</span></div>
+        </div>
+        <div id="t-lucarne" hidden>
+          <label class="champ">Forme des lucarnes <select data-toit-choix="typeLucarne"></select></label>
+          <label class="champ">Largeur d'une lucarne (m) <input data-toit="largeurLucarne" type="text" inputmode="decimal"></label>
+        </div>
+        <div class="ligne-boutons">
+          <button class="btn" id="t-depuis-faces"><svg class="ic" aria-hidden="true"><use href="#i-reprendre"/></svg> Reprendre les faces</button>
+          <button class="btn btn-fonce" id="t-vers-metre">Mettre ces longueurs dans le métré <svg class="ic" aria-hidden="true"><use href="#i-bas"/></svg></button>
+        </div>
+      </div>
+    </section>
+
+    <h3>Tuile</h3>
+    <div class="carte">
+    <label class="champ">Modèle
       <select id="m-modele"></select>
     </label>
     <div class="grille-2">
@@ -160,26 +237,14 @@
       </label>
     </div>
     <p class="aide" id="m-info-tuile"></p>
+    </div>
 
     <h3>Pans</h3>
     <div id="m-pans"></div>
     <button class="btn" id="m-ajout-pan">+ Ajouter un pan sans photo</button>
 
-    <h3>Toit en 3D</h3>
-    <div class="grille-2">
-      <label class="champ">Type de toit <select id="t-type"></select></label>
-      <label class="champ">Longueur à l'égout (m) <input id="t-longueur" type="text" inputmode="decimal"></label>
-      <label class="champ"><span id="t-largeur-lib">Largeur du pignon (m)</span> <input id="t-largeur" type="text" inputmode="decimal"></label>
-      <label class="champ">Rampant (m) <input id="t-rampant" type="text" inputmode="decimal"></label>
-    </div>
-    <div id="vue3d" class="vue3d"><span class="aide-3d">Tournez avec un doigt, zoomez avec deux</span></div>
-    <p class="aide" id="t-info"></p>
-    <div class="ligne-boutons">
-      <button class="btn" id="t-depuis-faces">↺ Reprendre les faces</button>
-      <button class="btn" id="t-vers-metre">Mettre ces longueurs dans le métré ↓</button>
-    </div>
-
     <h3>Longueurs (m)</h3>
+    <div class="carte">
     <div class="grille-2">
       <label class="champ">Faîtage <input data-lin="faitage" type="text" inputmode="decimal" step="0.01" min="0"></label>
       <label class="champ">Arêtiers <input data-lin="aretiers" type="text" inputmode="decimal" step="0.01" min="0"></label>
@@ -197,6 +262,7 @@
         <option value="astragale">Rive astragale</option>
       </select>
     </label>
+    </div>
 
 
     <details class="bloc-details">
@@ -239,15 +305,15 @@
 
     <h3>Résultat</h3>
     <div id="m-resultat"></div>
-    <button class="btn btn-principal suivant" data-vers="export">Exporter la liste →</button>
+    <button class="btn btn-principal suivant" data-vers="export">Exporter la liste <svg class="ic" aria-hidden="true"><use href="#i-suite"/></svg></button>
   </div>
 
   <!-- Étape 5 : export -->
   <div class="etape contenu" data-etape="export">
     <p>La liste des matériaux, avec la photo avant/après, prête à envoyer au client ou à recopier dans le devis.</p>
-    <button class="btn btn-principal btn-large" id="btn-pdf">📄 PDF (client et devis)</button>
-    <button class="btn btn-large" id="btn-csv">📊 Tableur CSV</button>
-    <button class="btn btn-large" id="btn-copier">📋 Copier la liste</button>
+    <button class="btn btn-principal btn-large" id="btn-pdf"><svg class="ic" aria-hidden="true"><use href="#i-pdf"/></svg> PDF (client et devis)</button>
+    <button class="btn btn-large" id="btn-csv"><svg class="ic" aria-hidden="true"><use href="#i-tableau"/></svg> Tableur CSV</button>
+    <button class="btn btn-large" id="btn-copier"><svg class="ic" aria-hidden="true"><use href="#i-copier"/></svg> Copier la liste</button>
     <p class="aide">Pour Invoice Simple : ouvrez le CSV ou collez la liste copiée, puis reprenez chaque ligne comme article du devis avec vos prix.</p>
     <pre id="apercu-liste" class="apercu-liste"></pre>
   </div>
