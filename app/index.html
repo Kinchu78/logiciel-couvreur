@@ -100,8 +100,8 @@
     </div>
     <div class="contenu outils-pinceau">
       <div class="segment" id="mode-pinceau">
+        <button data-mode="enlever">Ne pas couvrir</button>
         <button data-mode="ajouter">Recouvrir</button>
-        <button data-mode="enlever">Enlever</button>
       </div>
       <p class="aide" id="aide-pinceau"></p>
       <label class="curseur">Taille du doigt <input type="range" id="taille-pinceau" min="8" max="90" value="30"></label>
@@ -114,9 +114,9 @@
       <div class="rangee-boutons" id="outils-detection">
         <button class="btn btn-principal" id="btn-toutes-faces"><svg class="ic" aria-hidden="true"><use href="#i-viser"/></svg> Trouver toutes les faces</button>
         <button class="btn" id="btn-detecter">Trouver une face</button>
-        <button class="btn" id="btn-pinceau"><svg class="ic" aria-hidden="true"><use href="#i-doigt"/></svg> Corriger au doigt</button>
+        <button class="btn" id="btn-lucarne"><svg class="ic" aria-hidden="true"><use href="#i-doigt"/></svg> Lucarne, cheminée, Velux</button>
+        <button class="btn" id="btn-pinceau">Endroit oublié</button>
         <button class="btn" id="btn-autre-contour" hidden>Autre contour</button>
-        <button class="btn" id="btn-retirer-lucarne" hidden>Enlever une lucarne</button>
         <button class="btn btn-danger" id="btn-effacer-contour" hidden>Effacer le contour</button>
       </div>
       <p class="etat-detection" id="etat-detection" hidden></p>
@@ -145,7 +145,6 @@
         <p class="aide estime" id="pan-estime" hidden></p>
         <label class="case"><input type="checkbox" id="pan-double"> Face identique de l'autre côté du toit (comptée 2 fois)</label>
         <div class="rangee-boutons">
-          <button class="btn" id="btn-zone">+ Lucarne, cheminée ou Velux à ne pas couvrir</button>
           <button class="btn btn-danger" id="btn-suppr-zone" hidden>Supprimer ce contour</button>
           <button class="btn btn-danger" id="btn-suppr-pan">Supprimer ce pan</button>
         </div>
@@ -169,7 +168,11 @@
         <button data-mode="couleur">Changer la couleur</button>
       </div>
       <p class="aide" id="aide-mode"></p>
-      <button class="btn btn-corriger" id="btn-corriger"><svg class="ic" aria-hidden="true"><use href="#i-doigt"/></svg> Un endroit oublié ? Corriger au doigt</button>
+      <div class="corriger">
+        <span>Un défaut à corriger ?</span>
+        <button class="btn" id="btn-corriger-lucarne">Lucarne, cheminée, Velux</button>
+        <button class="btn" id="btn-corriger">Endroit oublié</button>
+      </div>
       <p class="aide" id="aide-rendu"></p>
       <div id="catalogue"></div>
       <details class="reglages-rendu">

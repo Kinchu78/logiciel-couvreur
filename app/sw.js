@@ -1,5 +1,5 @@
 // Hors ligne : l'appli et les textures sont gardées sur le téléphone après la première visite.
-const VERSION = 'avantoit-v15';
+const VERSION = 'avantoit-v16';
 // modèles d'image (40 Mo) : gardés d'une version à l'autre, jamais retéléchargés. Changer ce nom si un modèle change.
 const MODELES = 'avantoit-modeles-1';
 const lourd = (u) => /\/(modele|vendor\/ort)\//.test(u.pathname);
