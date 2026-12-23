@@ -27,6 +27,7 @@ cd app && python3 -m http.server 8080
 - `js/tuile-neuve.js` : dessin des tuiles en relief (plate, écaille, à onde, à côtes, losangée), faîtières et noues
 - `js/versants.js` : versants du toit (pente, orientation, sens des rangs, bords droits)
 - `js/couleur.js` : tri tuile / pas tuile au pixel près (gouttière, façade, joues de lucarne)
+- `js/lucarnes.js` : petits toits des lucarnes (croupe ou toit simple) posés en relief sur le grand versant
 - `js/pans.js` : des faces trouvées aux pans du chantier, et leur géométrie de pose
 - `js/pinceau.js` : retouche au doigt (un toucher : `objetTouche` de detection.js ; un trait : peinture directe)
 - `js/geom.js` : homographies
@@ -122,6 +123,11 @@ cd app && python3 -m http.server 8080
   sur place à partir de ses zones sûres, disent au pixel près où le toit s'arrête. Ce qui déborde sur la gouttière ou la façade est
   rendu à la photo, les tuiles oubliées (petit toit de lucarne, tour de fenêtre) sont recouvertes. Rien ne bouge si la couleur seule
   ne sépare pas bien le toit du reste (maison en briques sous des tuiles rouges).
+- `petitsToits` (`js/lucarnes.js`) : pour chaque bord bas du toit au milieu d'un versant, la façade de la lucarne est placée d'aplomb
+  dans l'espace, puis on essaie des croupes et des toits simples de plusieurs hauteurs et pentes. La forme gardée est celle dont
+  les arêtes se voient le mieux dans les tuiles en place. Il faut aussi de l'ombre sous l'égout, des tuiles des deux côtés et une façade
+  à la bonne largeur ; si le doute est trop fort, rien n'est dessiné et les tuiles du versant continuent. Les joues couleur
+  de tuiles restent comme sur la photo. Lucarnes à fronton (deux pans vers les côtés) : pas encore de relief.
 - Un petit morceau à peine tourné par rapport au grand versant voisin (moins de 27°) est une erreur de profondeur : il suit le grand.
 - `echelleVersants` (`js/echelle.js`) : taille des tuiles en place dans chaque plan redressé, donc taille des tuiles neuves.
   Si le couvreur saisit une mesure, elle met tout le toit à l'échelle.
