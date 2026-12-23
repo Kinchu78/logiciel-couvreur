@@ -675,6 +675,7 @@ async function trouverToutesFaces(auto = false) {
         calques = null; sauver(); majPanneauPan();
         trouve = true;
         etatDetection(`${pans.length} face${pans.length > 1 ? 's' : ''} trouvée${pans.length > 1 ? 's' : ''}. Si une face n'est pas du toit (mur, cheminée…), choisissez-la puis « Supprimer ce pan ». `
+          + (fs.panneaux ? 'Les panneaux solaires et fenêtres de toit restent en place. ' : '')
           + 'Vous pouvez déjà voir le rendu : la taille des tuiles est estimée d\'après celles en place.', true);
       }
     }

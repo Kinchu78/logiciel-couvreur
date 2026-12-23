@@ -6,7 +6,7 @@ ort.env.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href;
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 
 const MODELE = new URL('../modele/slimsam/', import.meta.url).href;
-let encodeur = null, decodeur = null;
+let encodeur = null, decodeur = null, tete = null;
 let embeddings = null; // { cle, emb, pos }
 
 async function charger() {
@@ -46,12 +46,32 @@ async function decoder({ points }) {
   return { masques: r.pred_masks.data, scores: Array.from(r.iou_scores.data) };
 }
 
+// Carte « toit » : petite tête apprise, posée sur les mesures de l'encodeur (photo déjà analysée)
+async function carteToit({ pixels, w, h }) {
+  tete ||= await ort.InferenceSession.create(MODELE + 'tete_toit.onnx', { executionProviders: ['wasm'] });
+  const n = 256 * 256, img = new Float32Array(3 * n), pos = new Float32Array(2 * 64 * 64);
+  for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) img[c * n + i] = pixels[i * 4 + c] / 255;
+  for (let y = 0; y < 64; y++) for (let x = 0; x < 64; x++) {
+    pos[y * 64 + x] = Math.min(1.5, (x + 0.5) * 16 / w);
+    pos[4096 + y * 64 + x] = Math.min(1.5, (y + 0.5) * 16 / h);
+  }
+  const r = await tete.run({
+    mesures: embeddings.emb,
+    photo: new ort.Tensor('float32', img, [1, 3, 256, 256]),
+    position: new ort.Tensor('float32', pos, [1, 2, 64, 64]),
+  });
+  return r.toit.data;
+}
+
 self.onmessage = async (e) => {
   const { id, type } = e.data;
   try {
     if (type === 'encoder') {
       await encoder(e.data);
       self.postMessage({ id, ok: true });
+    } else if (type === 'toit') {
+      const carte = await carteToit(e.data);
+      self.postMessage({ id, ok: true, carte });
     } else if (type === 'decoder') {
       const r = await decoder(e.data);
       self.postMessage({ id, ok: true, ...r }, [r.masques.buffer]);
