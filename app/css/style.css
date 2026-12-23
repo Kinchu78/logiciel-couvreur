@@ -227,3 +227,8 @@ h4 { font-size: .92rem; margin: 1rem 0 .5rem; }
 .ligne-boutons { display: flex; gap: 8px; flex-wrap: wrap; }
 .ligne-boutons .btn { flex: 1 1 auto; }
 .aide.estime { background: #eef4fb; border: 1px solid #b9d0ea; border-radius: 12px; padding: 10px 12px; margin: 0 0 12px; }
+
+/* retouche au doigt : seuls ses outils restent sous la photo */
+.outils-pinceau, .retouche > .contenu { display: none; }
+.retouche > .outils-pinceau { display: block; }
+.btn-corriger { width: 100%; margin: 0 0 12px; }

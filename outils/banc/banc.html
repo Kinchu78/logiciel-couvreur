@@ -8,8 +8,7 @@
 import * as detection from './js/detection.js';
 import { preparerRendu, composer } from './js/render.js';
 import { modele, colorisParId } from './js/catalog.js';
-import { estimerDimensions, repereFace, vRang } from './js/echelle.js';
-import { appliquer } from './js/geom.js';
+import { pansDepuisFaces } from './js/pans.js';
 
 const COULEURS = ['#ff3b30', '#34c759', '#007aff', '#ffcc00', '#af52de', '#ff9500', '#5ac8fa'];
 
@@ -79,21 +78,6 @@ window.mesures = function (photo, m) {
     plein: n / ((x1 - x0 + 1) * (y1 - y0 + 1)), haut: y0 / H, basY: y1 / H };
 };
 
-// morceaux d'un même versant en chantier : une seule géométrie (comme dans main.js)
-function planVersants(photo, fs) {
-  const W = photo.width, H = photo.height, plans = new Map();
-  for (const [g, pl] of (fs.plans || []).entries()) {
-    if (pl.membres.length < 2 && !(pl.lucarnes && pl.lucarnes.length)) continue;
-    const geo = pl.coins ? { forme: 'rectangle', coins: pl.coins } : detection.coinsDepuisMasque(pl.masque, W, H);
-    if (!geo) continue;
-    const plan = { id: `v${g}`, forme: geo.forme, coins: geo.coins, lucarnes: pl.lucarnes || [] };
-    const e = estimerDimensions(photo, plan, pl.masque);
-    if (!e) continue;
-    plans.set(g, Object.assign(plan, { largeurBas: e.largeurBas, largeurHaut: e.largeurHaut || '', rampant: e.rampant }));
-  }
-  return plans;
-}
-
 // scenario : { photo, faces: [{ pt: [fx, fy], largeurBas, largeurHaut?, rampant, lucarnes?: [[fx, fy]], index? }], coloris }
 window.lancer = async (sc) => {
   const t0 = performance.now();
@@ -114,44 +98,20 @@ window.lancer = async (sc) => {
     res.mesures = fs.map((f) => f.mesures);
     res.journal.push(`toutes : ${fs.length} faces en ${Math.round(performance.now() - t1)} ms (${fs.map((f) => `${Math.round(100 * f.aire / W / H)}%:${f.proba.toFixed(2)}`).join(', ')})`);
     res.facesAuto = fs;
+    if (fs.panneaux) res.panneaux = detection.masqueVersDataURL(fs.panneaux, W, H);
     if (sc.complet) {
       // parcours sans rien toucher : toutes les faces retenues, dimensions estimées, rendu
-      const pansA = [], lignes = [];
-      const plans = planVersants(photo, fs);
-      for (const [k, f] of fs.entries()) {
-        if (f.proba < 0.5) continue;
-        const geo = detection.coinsDepuisMasque(f.masque, W, H);
-        if (!geo) continue;
-        const pan = { id: `a${k}`, forme: geo.forme, coins: geo.coins, exclusions: [], faitage: false, masque: detection.masqueVersDataURL(f.masque, W, H), chantier: !!f.chantier, plan: plans.get(f.plan) || null };
-        if (pan.plan) (res.facesDbg ||= []).push({ coins: pan.plan.coins, forme: 'versant', masque: '' });
-        if (f.chantier) res.journal.push(`face ${k} en chantier` + (pan.plan ? ` (versant ${pan.plan.id} : ${pan.plan.largeurBas} × ${pan.plan.rampant} m)` : ''));
-        const est = estimerDimensions(photo, pan, f.masque);
-        res.journal.push(`face ${k} ${geo.forme} : ` + (est ? `${est.rangs.toFixed(1)} rangs (${est.forceRangs.toFixed(2)}), ${est.colonnesBas?.toFixed(1)} col. (${est.forceColonnes?.toFixed(2)}) → ${est.colonnesUtilisees.toFixed(1)}, ${est.aligne === null ? '?' : est.aligne ? 'alignés' : 'décalés'} → ${est.ancienne}, ${est.largeurBas} × ${est.rampant} m` : 'pas d\'estimation'));
-        Object.assign(pan, est ? { largeurBas: est.largeurBas, rampant: est.rampant, largeurHaut: est.largeurHaut || est.largeurBas * 0.5 } : { largeurBas: 8, rampant: 5, largeurHaut: 4 });
-        pansA.push(pan);
-        (res.facesDbg ||= []).push({ coins: pan.coins, forme: pan.forme, masque: pan.masque });
-        if (est) lignes.push({ pan, n: est });
-      }
-      // contrôle : rangs estimés tracés sur la photo
-      const cc = document.createElement('canvas'); cc.width = W; cc.height = H;
-      const cx = cc.getContext('2d'); cx.drawImage(photo, 0, 0); cx.strokeStyle = '#00ffff'; cx.lineWidth = Math.max(1, W / 800);
-      for (const { pan, n } of lignes) {
-        const T = repereFace(pan);
-        for (let r = 0; r <= Math.floor(n.rangs); r++) {
-          const v = vRang(n, r); cx.beginPath();
-          for (let i = 0; i <= 20; i++) { const u = i / 20; if (pan.forme === 'triangle' && Math.abs(u - 0.5) > (1 - v) / 2) continue; const [x, y] = appliquer(T, u, v); cx.lineTo(x, y); }
-          cx.stroke();
-        }
-      }
-      res.rangs = cc.toDataURL('image/jpeg', 0.85);
-      if (pansA.length && sc.coloris) {
-        const c = colorisParId(sc.coloris);
-        const calques = await preparerRendu(photo, pansA, { ...c.modele, coloris: c.coloris.nom }, sc.coloris);
+      const pansA = pansDepuisFaces(photo, fs).map((p, k) => ({ id: `a${k}`, exclusions: [], ...p, largeurBas: p.estime ? p.estime.largeurBas : 8, rampant: p.estime ? p.estime.rampant : 5, largeurHaut: (p.estime && p.estime.largeurHaut) || 4 }));
+      for (const [k, p] of pansA.entries()) res.journal.push(`face ${k} ${p.forme}${p.chantier ? ' en chantier' : ''} : ` + (p.estime ? `${p.estime.ancienne} ${p.estime.largeurBas} × ${p.estime.rampant} m` : 'pas d\'estimation') + (p.plan ? ` [${(p.plan.aretes || []).map((a) => a.type).join(' ')}]` : ''));
+      res.facesDbg = pansA.map((p) => ({ coins: p.coins, forme: p.forme, masque: p.masque }));
+      res.rendus = {};
+      for (const id of pansA.length ? [].concat(sc.coloris || []) : []) {
+        const c = colorisParId(id), t2 = performance.now();
+        const calques = await preparerRendu(photo, pansA, { ...c.modele, coloris: c.coloris.nom }, id);
         const cible = document.createElement('canvas');
         composer(calques, sc.reglages || {}, cible);
-        res.complet = cible.toDataURL('image/jpeg', 0.88);
-        composer(calques, { ...(sc.reglages || {}), mode: 'pose' }, cible);
-        res.pose = cible.toDataURL('image/jpeg', 0.88);
+        res.journal.push(`rendu ${Math.round(performance.now() - t2)} ms`);
+        res.rendus[id] = cible.toDataURL('image/jpeg', 0.9);
       }
     }
   }
@@ -176,10 +136,10 @@ window.lancer = async (sc) => {
   }
   res.faces = dessinerMasques(photo, vus);
   if (pans.length && sc.coloris) {
-    const c = colorisParId(sc.coloris);
+    const c = colorisParId([].concat(sc.coloris)[0]);
     const m = c.modele;
     const tuile = { ...m, coloris: c.coloris.nom };
-    const calques = await preparerRendu(photo, pans, tuile, sc.coloris);
+    const calques = await preparerRendu(photo, pans, tuile, [].concat(sc.coloris)[0]);
     const cible = document.createElement('canvas');
     composer(calques, sc.reglages || {}, cible);
     res.apres = cible.toDataURL('image/jpeg', 0.88);

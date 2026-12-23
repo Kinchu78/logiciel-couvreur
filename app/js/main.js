@@ -7,7 +7,8 @@ import { preparerRendu, composer } from './render.js';
 import * as store from './store.js';
 import { csvListe, texteListe, pdfChantier, partagerFichier } from './export.js';
 import * as detection from './detection.js';
-import { estimerDimensions } from './echelle.js';
+import { pansDepuisFaces, tailleEstimee } from './pans.js';
+import { creerPinceau } from './pinceau.js';
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
@@ -149,6 +150,7 @@ function allerA(e) {
     b.disabled = !photo && (b.dataset.etape === 'pans' || b.dataset.etape === 'tuile');
   });
   $$('.etape').forEach((d) => (d.hidden = d.dataset.etape !== e));
+  if (pinceau.actif) finRetouche();
   window.scrollTo(0, 0);
   if (e === 'pans') ouvrirPans();
   if (e === 'tuile') ouvrirTuile();
@@ -199,7 +201,7 @@ $('#ch-photo').addEventListener('change', async (e) => {
     v.width = 160; v.height = Math.round(160 * c.height / c.width);
     v.getContext('2d').drawImage(c, 0, 0, v.width, v.height);
     ch.vignette = v.toDataURL('image/jpeg', 0.7);
-    for (const p of ch.pans) { p.coins = null; p.exclusions = []; p.masque = null; }
+    for (const p of ch.pans) { p.coins = null; p.exclusions = []; p.masque = null; p.plan = null; p.estime = null; p.chantier = false; }
     calques = null;
     sauver();
     majApercuPhoto();
@@ -291,6 +293,11 @@ function dessinerEditeur() {
   ch.pans.forEach((p, i) => {
     if (!p.coins) return;
     const coul = COULEURS[i % COULEURS.length];
+    const peint = pinceau.teinte(p);
+    if (peint) {
+      ctx.globalAlpha = 0.5; ctx.drawImage(peint, 0, 0, photo.width, photo.height); ctx.globalAlpha = 1;
+      return;
+    }
     const teinte = p.masque && masqueTeinte(p.masque, coul);
     if (teinte) {
       ctx.globalAlpha = i === panActif ? 0.5 : 0.32;
@@ -320,7 +327,7 @@ function dessinerEditeur() {
     }
   });
   const p = ch.pans[panActif];
-  if (!p?.coins) return;
+  if (!p?.coins || pinceau.actif) return;
   // poignées
   const r = 13 / echelle;
   const libelles = p.forme === 'triangle' ? ['1', '2', '3'] : ['1', '2', '3', '4'];
@@ -352,6 +359,12 @@ function pointPhoto(ev) {
 
 editeur.addEventListener('pointerdown', (ev) => {
   const [x, y] = pointPhoto(ev);
+  if (pinceau.actif) {
+    ev.preventDefault();
+    if (!pinceau.commencer(x, y)) return;
+    editeur.setPointerCapture(ev.pointerId); dessinerEditeur(); afficherLoupe(ev, [x, y]);
+    return;
+  }
   if (modeTouche === 'toit') { modeTouche = null; detecterToit(x, y); return; }
   if (modeTouche === 'lucarne') { modeTouche = null; enleverLucarne(x, y); return; }
   const seuil = 26 / echelle;
@@ -395,6 +408,14 @@ function demarrer(ev, liste, index, x, y) {
 }
 
 editeur.addEventListener('pointermove', (ev) => {
+  if (pinceau.actif) {
+    if (loupe.hidden) return;
+    ev.preventDefault();
+    // un doigt rapide saute des points : tous ceux que le téléphone a gardés
+    for (const e of ev.getCoalescedEvents?.() || []) pinceau.continuer(...pointPhoto(e));
+    pinceau.continuer(...pointPhoto(ev)); dessinerEditeur(); afficherLoupe(ev, pointPhoto(ev));
+    return;
+  }
   if (!glisse) return;
   ev.preventDefault();
   const [x, y] = pointPhoto(ev);
@@ -404,6 +425,7 @@ editeur.addEventListener('pointermove', (ev) => {
   afficherLoupe(ev, pt);
 });
 const finGlisse = () => {
+  if (pinceau.actif) { loupe.hidden = true; pinceau.terminer(); return; }
   if (!glisse) return;
   glisse = null; loupe.hidden = true; calques = null; sauver();
 };
@@ -421,6 +443,11 @@ function afficherLoupe(ev, [x, y]) {
   ctx.fillStyle = '#000'; ctx.fillRect(0, 0, L, L);
   ctx.setTransform(zoom, 0, 0, zoom, L / 2 - x * zoom, L / 2 - y * zoom);
   ctx.drawImage(photo, 0, 0);
+  if (pinceau.actif) {
+    ctx.globalAlpha = 0.45; for (const q of ch.pans) { const t = pinceau.teinte(q); if (t) ctx.drawImage(t, 0, 0); } ctx.globalAlpha = 1;
+    ctx.lineWidth = 2 / zoom; ctx.strokeStyle = '#fff'; ctx.beginPath(); ctx.arc(x, y, pinceau.rayon, 0, Math.PI * 2); ctx.stroke();
+    return;
+  }
   const p = ch.pans[panActif];
   ctx.lineWidth = 1.5 / zoom;
   ctx.strokeStyle = COULEURS[panActif % COULEURS.length];
@@ -610,40 +637,13 @@ function appliquerContour(pan) {
   const geo = detection.coinsDepuisMasque(c.masque, W, H);
   if (geo) { pan.forme = geo.forme; pan.coins = geo.coins; }
   if (pan.forme === 'trapeze' && !num(pan.largeurHaut) && num(pan.largeurBas)) pan.largeurHaut = Math.round(num(pan.largeurBas) * 50) / 100;
-  estimerPan(pan, c.masque);
+  pan.plan = null;
+  pan.estime = tailleEstimee(photo, pan, c.masque);
   calques = null; sauver(); majPanneauPan();
-}
-
-// Taille de la face estimée en comptant les rangs et les colonnes de tuiles en place (pour l'image seulement)
-function estimerPan(pan, masque) {
-  try {
-    const e = pan.coins ? estimerDimensions(photo, pan, masque) : null;
-    pan.estime = e ? { largeurBas: e.largeurBas, largeurHaut: e.largeurHaut, rampant: e.rampant, ancienne: e.ancienne } : null;
-  } catch (err) {
-    console.error(err);
-    pan.estime = null;
-  }
 }
 
 // Un pan encore vide : ni contour, ni mesure
 const panVide = (p) => !p.masque && !num(p.largeurBas) && !num(p.rampant);
-
-// Toit en chantier : les morceaux d'un même versant (coupé par une lucarne, une échelle) partagent un seul
-// repère, pour que les rangs de la nouvelle tuile se suivent (pour l'image seulement)
-function planVersants(fs) {
-  const W = photo.width, H = photo.height, plans = new Map();
-  for (const [g, pl] of (fs.plans || []).entries()) {
-    if (pl.membres.length < 2 && !(pl.lucarnes && pl.lucarnes.length)) continue;
-    const geo = pl.coins ? { forme: 'rectangle', coins: pl.coins } : detection.coinsDepuisMasque(pl.masque, W, H);
-    if (!geo) continue;
-    const plan = { id: `v${g}`, forme: geo.forme, coins: geo.coins, lucarnes: pl.lucarnes || [] };
-    let e = null;
-    try { e = estimerDimensions(photo, plan, pl.masque); } catch (err) { console.error(err); }
-    if (!e) continue;
-    plans.set(g, Object.assign(plan, { largeurBas: e.largeurBas, largeurHaut: e.largeurHaut || '', rampant: e.rampant }));
-  }
-  return plans;
-}
 
 // Cherche toutes les faces du toit d'un coup et crée Face 1, Face 2…
 async function trouverToutesFaces(auto = false) {
@@ -654,22 +654,11 @@ async function trouverToutesFaces(auto = false) {
   try {
     await analyserPhoto();
     etatDetection('Recherche de toutes les faces du toit… 0 %');
-    const fs = await detection.chercherToutesFaces(photo, (f) => etatDetection(`Recherche de toutes les faces du toit… ${Math.round(f * 100)} %`));
-    const retenues = fs.filter((f) => f.proba >= 0.5).sort((a, b) => b.aire - a.aire);
-    if (retenues.length) {
-      const W = photo.width, H = photo.height;
+    const fs = await detection.chercherToutesFaces(photo, (f) => etatDetection(f >= 0.93 ? 'Lecture de la pente de chaque versant… (plus long la première fois)' : `Recherche de toutes les faces du toit… ${Math.round(f * 100)} %`));
+    if (fs.some((f) => f.proba >= 0.5)) {
       etatDetection('Estimation de la taille des faces d\'après les tuiles…');
       await new Promise((r) => setTimeout(r, 20));
-      const pans = [];
-      const plans = planVersants(fs);
-      for (const f of retenues) {
-        const geo = detection.coinsDepuisMasque(f.masque, W, H);
-        if (!geo) continue;
-        const pan = { ...nouveauPan(), nom: `Face ${pans.length + 1}`, forme: geo.forme, coins: geo.coins, masque: detection.masqueVersDataURL(f.masque, W, H),
-          chantier: !!f.chantier, plan: plans.get(f.plan) || null };
-        estimerPan(pan, f.masque);
-        pans.push(pan);
-      }
+      const pans = pansDepuisFaces(photo, fs).map((p, k) => ({ ...nouveauPan(), nom: `Face ${k + 1}`, ...p }));
       if (pans.length) {
         ch.pans = pans; panActif = 0; zoneActive = -1; contours = { panId: null, liste: [], index: 0 };
         calques = null; sauver(); majPanneauPan();
@@ -729,6 +718,35 @@ $('#btn-effacer-contour').addEventListener('click', () => {
   pan.masque = null; calques = null; sauver(); majPanneauPan();
   etatDetection('Contour effacé : la face suit maintenant les coins placés à la main.');
 });
+
+// ---------- retouche au doigt ----------
+const pinceau = creerPinceau({
+  photo: () => photo, pans: () => ch.pans, choisir: (i) => { panActif = i; }, redessiner: () => { dessinerEditeur(); $('#btn-pinceau-annuler').disabled = !pinceau.annulable; },
+  enregistrer: () => { calques = null; sauver(); }, couleur: (i) => COULEURS[i % COULEURS.length],
+});
+function majRetouche() {
+  $$('#mode-pinceau button').forEach((b) => b.classList.toggle('actif', b.dataset.mode === pinceau.mode));
+  $('#aide-pinceau').textContent = pinceau.mode === 'ajouter'
+    ? 'Passez le doigt sur les vieilles tuiles oubliées : elles seront recouvertes.'
+    : 'Passez le doigt sur ce qui ne doit pas être recouvert (cheminée, fenêtre de toit, mur…).';
+  $('#btn-pinceau-fin').firstChild.textContent = ch.colorisId ? 'Voir le rendu ' : 'C\'est bon ';
+}
+async function ouvrirRetouche() {
+  modeTouche = null; zoneActive = -1; etatDetection('');
+  $('[data-etape="pans"].etape').classList.add('retouche');
+  await pinceau.ouvrir(); majRetouche();
+}
+function finRetouche() {
+  pinceau.fermer(); loupe.hidden = true;
+  $('[data-etape="pans"].etape').classList.remove('retouche');
+  if (etape === 'pans') majPanneauPan();
+}
+$('#btn-pinceau').addEventListener('click', ouvrirRetouche);
+$('#btn-corriger').addEventListener('click', () => { allerA('pans'); ouvrirRetouche(); });
+$$('#mode-pinceau button').forEach((b) => b.addEventListener('click', () => { pinceau.regler({ mode: b.dataset.mode }); majRetouche(); }));
+$('#taille-pinceau').addEventListener('input', (e) => pinceau.regler({ taille: e.target.value / 1000 }));
+$('#btn-pinceau-annuler').addEventListener('click', () => pinceau.annuler());
+$('#btn-pinceau-fin').addEventListener('click', () => { if (ch.colorisId) allerA('tuile'); else finRetouche(); });
 
 // ---------- étape 3 : tuile et rendu ----------
 let calques = null, calquesCle = '';
@@ -844,15 +862,15 @@ function ouvrirTuile() {
   else $('#aide-rendu').textContent = 'Choisissez une tuile et un coloris ci-dessous.';
 }
 
-// relief (par défaut) : couleur et nuances de la tuile choisie sur les vraies ombres du toit en photo ;
-// pose : la tuile choisie dessinée rang par rang (sa forme à elle, moins réaliste)
+// pose (par défaut) : toutes les tuiles sont neuves, dessinées rang par rang avec la forme de la tuile choisie ;
+// couleur : on garde les tuiles en place et on change seulement leur couleur
 function majMode() {
-  const mode = (ch.rendu && ch.rendu.mode) || 'relief';
+  const mode = ch.rendu && ch.rendu.mode === 'couleur' ? 'couleur' : 'pose';
   $$('#mode-rendu button').forEach((b) => b.classList.toggle('actif', b.dataset.mode === mode));
-  $('#aide-mode').textContent = mode === 'relief'
-    ? 'Le plus réaliste : la couleur et les nuances de la tuile choisie, sur les vraies ombres du toit. La forme reste celle des tuiles d\'aujourd\'hui.'
-      + (ch.pans.some((p) => p.chantier) ? ' Sur les parties en chantier (liteaux à nu), la tuile est toujours dessinée rang par rang.' : '')
-    : 'La tuile choisie est posée rang par rang, avec sa propre forme : utile quand on change de type de tuile (plate → à emboîtement…).';
+  $('#aide-mode').textContent = mode === 'pose'
+    ? 'Toutes les tuiles sont remplacées par la tuile choisie, posée rang par rang.'
+    : 'Les tuiles d\'aujourd\'hui restent en place, seule leur couleur change.'
+      + (ch.pans.some((p) => p.chantier) ? ' Sur les parties en chantier (liteaux à nu), la tuile est toujours dessinée rang par rang.' : '');
 }
 $$('#mode-rendu button').forEach((b) => b.addEventListener('click', () => {
   ch.rendu = { ...(ch.rendu || {}), mode: b.dataset.mode }; sauver(); majMode();
@@ -868,7 +886,7 @@ function cleRendu() {
 const panEstime = (p) => !panValide(p) && p.estime;
 const pansRendables = () => ch.pans.filter((p) => p.coins && (panValide(p) || p.estime || p.plan)).map((p) => (panEstime(p)
   ? { ...p, largeurBas: p.estime.largeurBas, largeurHaut: p.estime.largeurHaut || '', rampant: p.estime.rampant }
-  : { ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant) }));
+  : { ...p, mesure: panValide(p), largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant) }));
 
 async function assurerRendu() {
   if (!photo || !ch.colorisId) return false;
@@ -921,7 +939,7 @@ for (const [sel, cle] of [['#r-expo', 'exposition'], ['#r-sat', 'saturation'], [
   });
 }
 $('#btn-reset-rendu').addEventListener('click', () => {
-  ch.rendu = { exposition: 1, saturation: 0.9, lumiere: 1, mode: (ch.rendu && ch.rendu.mode) || 'relief' }; sauver(); ouvrirTuile();
+  ch.rendu = { exposition: 1, saturation: 0.9, lumiere: 1, mode: (ch.rendu && ch.rendu.mode) || 'pose' }; sauver(); ouvrirTuile();
 });
 
 // curseur avant/après

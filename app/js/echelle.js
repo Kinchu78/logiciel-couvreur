@@ -220,3 +220,89 @@ export function estimerDimensions(photo, pan, masque) {
   const r = (x) => Math.round(x * 10) / 10;
   return { rampant: r(rampant), largeurBas: r(largeurBas), largeurHaut: largeurHaut ? r(largeurHaut) : null, ancienne: plate ? 'plate' : 'mecanique', colonnesUtilisees: colonnes, ...n };
 }
+
+// Échelle d'un toit découpé en versants : combien de mètres vaut l'unité de longueur commune à tous ses versants.
+// Les colonnes de tuiles (22 cm à emboîtement, 17 cm plate) et les rangs comptés sur chaque versant votent, avec un
+// Échelle (mètres par unité) des versants redressés (versants.js). Dans le plan d'un versant, les tuiles en place ont
+// partout la même taille : on cherche la taille d'unité pour laquelle les colonnes et les rangs d'une tuile courante
+// (à emboîtement ou plate) retombent sur le dessin répété de la photo. Même sorte de tuile sur tout le toit ; chaque
+// versant peut s'écarter de l'échelle commune, car la profondeur devinée d'un versant à l'autre n'est pas exacte.
+// photo : canvas ; versants : [{ coins, L, R, masque, aire }] → { echelles (une par versant), ancienne, surete }
+const TUILES_COURANTES = { mecanique: [0.215, 0.345, 0.13, 0.07], plate: [0.17, 0.105, 0.08, 0.14] };
+export function echelleVersants(photo, versants) {
+  const W = photo.width, H = photo.height, d = photo.getContext('2d').getImageData(0, 0, W, H).data;
+  const grand = Math.max(...versants.map((v) => v.aire)), PAS = 0.02;
+  const Rm = versants.find((v) => v.aire === grand).R;
+  // un plan bien plus grand que le versant principal est un plan mal deviné (vu trop en biais) : écarté, échelle 0
+  const bon = (v) => v.R < 3.2 * Rm && v.R > 0;
+  const vs = versants.map((v) => ({ v, poids: bon(v) ? Math.sqrt(v.aire / grand) : 0, axes: bon(v) && v.aire > 0.04 * grand ? [true, false].map((col) => { const a = repetition(d, W, H, v, col, Rm); return a && { ...a, col }; }).filter(Boolean) : [] }));
+  const tot = Math.max(0.8, vs.reduce((s, q) => s + (q.axes.length ? q.poids : 0), 0));
+  const k0 = Math.log(1.2 / Rm), nk = Math.ceil(Math.log(20) / PAS), marge = Math.round(0.8 / PAS);
+  let best = null;
+  for (const ancienne of ['mecanique', 'plate']) {
+    const [tc, tr, sc, sr] = TUILES_COURANTES[ancienne];
+    // note de chaque versant pour chaque échelle ; la largeur et le pureau exacts de l'ancienne tuile sont inconnus
+    const notes = vs.map(({ axes }) => { const n = new Float32Array(nk + 2 * marge); for (let i = 0; i < n.length; i++) { const e = Math.exp(k0 + (i - marge) * PAS); for (const a of axes) { let m = 0; for (let q = -2; q <= 2; q += 0.4) m = Math.max(m, peigne(a, (a.col ? tc : tr) * Math.exp(q * (a.col ? sc : sr)) / e) - 0.04 * q * q); n[i] += (a.col ? 1 : 0.7) * m; } } return n; });
+    for (let i = 0; i < nk; i++) {
+      let s = 0; const ecarts = [];
+      for (const [j, { v, poids, axes }] of vs.entries()) {
+        let m = axes.length ? notes[j][i + marge] : 0, o = 0;
+        if (axes.length) for (let q = -marge; q <= marge; q++) { const t = notes[j][i + marge + q] - 0.12 - 0.6 * (q * PAS) ** 2; if (t > m) { m = t; o = q; } }
+        const e = Math.exp(k0 + (i + o) * PAS); ecarts.push(bon(v) ? e : 0);
+        s += poids / tot * m;
+        // garde-fou : le rampant d'une maison fait le plus souvent entre 3 et 10 m
+        if (poids && v.aire === grand) s -= 1.2 * Math.max(0, Math.log(3.5 / (e * v.R)));
+        if (v.aire > 0.3 * grand) s -= poids / tot * Math.min(1.5, 0.13 * (Math.log(e * v.R / 5.5) / 0.5) ** 2 + 0.05 * Math.max(0, Math.log(e * v.L / 16) / 0.5) ** 2);
+      }
+      if (ancienne === 'plate') s -= 0.03;
+      if (!best || s > best.surete) best = { surete: s, echelles: ecarts, ancienne };
+    }
+  }
+  return best;
+}
+
+// Dessin répété d'un versant le long de ses rangs (col) ou de sa pente : autocorrélation dans le plan redressé
+function repetition(d, W, H, v, col, Rmax) {
+  const T = homographie([[0, 0], [v.L, 0], [v.L, v.R], [0, v.R]], v.coins); if (!T) return null;
+  // finesse de la photo : pixels par unité, là où elle est la meilleure
+  let dens = 0;
+  for (const u of [0.1, 0.5, 0.9]) for (const w of [0.1, 0.5, 0.9]) { const x = u * v.L, y = w * v.R, h = 0.01 * v.R, p = appliquer(T, x, y), q = col ? appliquer(T, x + h, y) : appliquer(T, x, y + h); if (p[0] > 0 && p[1] > 0 && p[0] < W && p[1] < H) dens = Math.max(dens, Math.hypot(p[0] - q[0], p[1] - q[1]) / h); }
+  if (!(dens > 0)) return null;
+  const pas = Math.max(0.8 / dens, Rmax / 900), long = col ? v.L : v.R, large = col ? v.R : v.L;
+  const n = Math.min(900, Math.round(long / pas)), m = Math.min(160, Math.max(20, Math.round(large / pas / 2)));
+  const maxLag = Math.min(Math.round(0.45 * n), Math.round(0.42 * Rmax / pas)); if (n < 24 || maxLag < 8) return null;
+  const som = new Float64Array(maxLag + 1), nb = new Float64Array(maxLag + 1), r = Math.max(4, Math.round(maxLag / 5));
+  const val = new Float32Array(n), ok = new Uint8Array(n), z = new Float32Array(n), A = new Float64Array(n + 1), B = new Float64Array(n + 1);
+  let energie = 0, ne = 0;
+  for (let j = 0; j < m; j++) {
+    let c = 0;
+    for (let i = 0; i < n; i++) {
+      const a = (i + 0.5) * pas, b = (j + 0.5) / m * large, [x, y] = col ? appliquer(T, a, b) : appliquer(T, b, a);
+      ok[i] = 0; val[i] = 0;
+      if (x > 0 && y > 0 && x < W - 1 && y < H - 1) {
+        const xi = x | 0, yi = y | 0, k = yi * W + xi;
+        if (v.masque[k]) { const fx = x - xi, fy = y - yi, l = (q) => 0.299 * d[q * 4] + 0.587 * d[q * 4 + 1] + 0.114 * d[q * 4 + 2]; val[i] = (l(k) * (1 - fx) + l(k + 1) * fx) * (1 - fy) + (l(k + W) * (1 - fx) + l(k + W + 1) * fx) * fy; ok[i] = 1; c++; }
+      }
+      A[i + 1] = A[i] + val[i]; B[i + 1] = B[i] + ok[i];
+    }
+    if (c < 20) continue;
+    // sans la lumière lente, et sans laisser une tache très contrastée tout décider
+    for (let i = 0; i < n; i++) if (ok[i]) { const a = Math.max(0, i - r), b = Math.min(n, i + r + 1), mo = (A[b] - A[a]) / (B[b] - B[a]); z[i] = Math.max(-0.35, Math.min(0.35, (val[i] - mo) / (mo + 12))); energie += z[i] * z[i]; ne++; } else z[i] = 0;
+    for (let k = 0; k <= maxLag; k++) { let s = 0, q = 0; for (let i = 0; i + k < n; i++) if (ok[i] && ok[i + k]) { s += z[i] * z[i + k]; q++; } som[k] += s; nb[k] += q; }
+  }
+  if (!ne || energie / ne < 1e-6) return null;
+  const e0 = energie / ne, ac = new Float32Array(maxLag + 1); for (let k = 0; k <= maxLag; k++) ac[k] = nb[k] > 200 ? som[k] / nb[k] / e0 : NaN;
+  const pics = []; for (let k = 3; k < maxLag; k++) if (ac[k] > 0.1 && ac[k] > ac[k - 1] && ac[k] >= ac[k + 1] && ac[k] - Math.min(...ac.slice(k >> 1, k)) > 0.15) pics.push([k * pas, ac[k]]);
+  return { ac, pas, pics };
+}
+
+// Une vraie répétition de pas p : ressemblance à p plus forte qu'entre deux tuiles (p/2 et 1,5 p), et sans pic plus
+// court dont p serait un multiple (deux ou trois tuiles au lieu d'une)
+function peigne({ ac, pas, pics }, p) {
+  const lire = (x) => { const t = x / pas, i = t | 0; return i + 1 < ac.length ? ac[i] * (1 - t + i) + ac[i + 1] * (t - i) : NaN; };
+  if (p / pas < 2.5) return 0;
+  const a = lire(p), b = lire(p / 2), c = lire(1.5 * p); if (Number.isNaN(a) || Number.isNaN(b)) return 0;
+  const s = a - 0.5 * (b + (Number.isNaN(c) ? b : c));
+  for (const [l, v] of pics) { const q = p / l, n = Math.round(q); if (n >= 2 && n <= 9 && Math.abs(q - n) < 0.12 * n && v > 0.4 * a) return 0; }
+  return Math.max(0, s - 0.06); // en dessous, c'est du bruit
+}

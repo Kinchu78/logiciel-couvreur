@@ -66,11 +66,59 @@ class Tas {
   }
 }
 
+// Une seule teinte par toit (choix de Gabriel) : la photo fabricant mélange des tuiles plus claires, plus grises ou
+// plus rouges ; on ramène chaque tuile à la couleur moyenne en gardant son dessin (ombres, joints, ondes).
+function uneSeuleTeinte(img, meta) {
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const cx = c.getContext('2d', { willReadFrequently: true });
+  cx.drawImage(img, 0, 0);
+  const W = c.width, im = cx.getImageData(0, 0, W, c.height), d = im.data;
+  const plate = (meta.mode || 'plate') === 'plate';
+  // couleur moyenne de chaque colonne de chaque rang
+  const rangs = meta.rows.map((row) => {
+    const y0 = Math.max(0, Math.round(row.y0)), y1 = Math.min(c.height, Math.round(row.y1));
+    const col = new Float64Array(W * 3);
+    for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) for (let k = 0; k < 3; k++) col[x * 3 + k] += d[(y * W + x) * 4 + k] / (y1 - y0);
+    return { y0, y1, col, j: row.joints };
+  });
+  const moy = [0, 0, 0];
+  let n = 0;
+  for (const { col, j } of rangs) for (let x = Math.max(0, Math.round(j[0])); x < Math.min(W, j[j.length - 1]); x++) { n++; for (let k = 0; k < 3; k++) moy[k] += col[x * 3 + k]; }
+  if (!n) return img;
+  for (let k = 0; k < 3; k++) moy[k] /= n;
+  for (const { y0, y1, col, j } of rangs) {
+    const gain = new Float64Array(W * 3).fill(1);
+    const poser = (a, b, xa, xb) => {
+      // moyenne sur [a, b[, appliquée aux colonnes [xa, xb[
+      for (let k = 0; k < 3; k++) {
+        let m = 0;
+        for (let x = a; x < b; x++) m += col[x * 3 + k];
+        const g = Math.min(2.2, Math.max(0.45, moy[k] / (m / (b - a) || 1)));
+        for (let x = xa; x < xb; x++) gain[x * 3 + k] = g;
+      }
+    };
+    if (plate) {
+      // joints pas toujours tous repérés : moyenne glissante d'environ une demi-tuile
+      const r = Math.max(2, Math.round(meta.tileW * 0.25));
+      for (let x = 0; x < W; x++) poser(Math.max(0, x - r), Math.min(W, x + r + 1), x, x + 1);
+    } else {
+      for (let i = 0; i + 1 < j.length; i++) {
+        const a = Math.max(0, Math.round(j[i])), b = Math.min(W, Math.round(j[i + 1]));
+        if (b > a) poser(a, b, a, b);
+      }
+    }
+    for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) for (let k = 0; k < 3; k++) d[(y * W + x) * 4 + k] *= gain[x * 3 + k];
+  }
+  cx.putImageData(im, 0, 0);
+  return c;
+}
+
 // Texture propre pour la 3D : un nombre entier de tuiles en largeur, une bande par rang, joints alignés
 const TUILES = 4;
 async function textureTuile(id) {
   const meta = await chargerTexture(id);
-  const src = meta.img, rows = meta.rows.slice(0, 4), px = 128;
+  const src = uneSeuleTeinte(meta.img, meta), rows = meta.rows.slice(0, 4), px = 128;
   const hRang = rows.map((r) => Math.max(16, Math.round((r.y1 - r.y0) * (px / meta.tileW))));
   const c = document.createElement('canvas');
   c.width = TUILES * px; c.height = hRang.reduce((a, b) => a + b, 0);

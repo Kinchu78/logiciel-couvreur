@@ -6,12 +6,13 @@ ort.env.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href;
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 
 const MODELE = new URL('../modele/slimsam/', import.meta.url).href;
+const PROFONDEUR = new URL('../modele/profondeur/profondeur_quantized.onnx', import.meta.url).href;
 let encodeur = null, decodeur = null, tete = null;
 let embeddings = null; // { cle, emb, pos }
 
 async function charger() {
-  if (!encodeur) {
-    encodeur = await ort.InferenceSession.create(MODELE + 'vision_encoder_quantized.onnx', { executionProviders: ['wasm'] });
+  if (!encodeur) encodeur = await ort.InferenceSession.create(MODELE + 'vision_encoder_quantized.onnx', { executionProviders: ['wasm'] });
+  if (!decodeur) {
     decodeur = await ort.InferenceSession.create(MODELE + 'prompt_encoder_mask_decoder_quantized.onnx', { executionProviders: ['wasm'] });
   }
 }
@@ -63,6 +64,20 @@ async function carteToit({ pixels, w, h }) {
   return r.toit.data;
 }
 
+// Profondeur de la photo (Depth Anything V2 Small, licence Apache 2.0) : dit quels points du toit sont plus près ou plus
+// loin, donc la pente et l'orientation de chaque versant. Le modèle est libéré aussitôt : la mémoire d'un téléphone
+// est comptée.
+async function profondeur({ pixels, w, h }) {
+  if (encodeur) { await encodeur.release(); encodeur = null; }
+  const s = await ort.InferenceSession.create(PROFONDEUR, { executionProviders: ['wasm'] });
+  try {
+    const n = w * h, x = new Float32Array(3 * n);
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) x[c * n + i] = (pixels[i * 4 + c] / 255 - MOY[c]) / ECART[c];
+    const r = await s.run({ [s.inputNames[0]]: new ort.Tensor('float32', x, [1, 3, h, w]) });
+    return r[s.outputNames[0]].data;
+  } finally { await s.release(); }
+}
+
 self.onmessage = async (e) => {
   const { id, type } = e.data;
   try {
@@ -72,6 +87,9 @@ self.onmessage = async (e) => {
     } else if (type === 'toit') {
       const carte = await carteToit(e.data);
       self.postMessage({ id, ok: true, carte });
+    } else if (type === 'profondeur') {
+      const d = await profondeur(e.data);
+      self.postMessage({ id, ok: true, d }, [d.buffer]);
     } else if (type === 'decoder') {
       const r = await decoder(e.data);
       self.postMessage({ id, ok: true, ...r }, [r.masques.buffer]);
