@@ -630,7 +630,7 @@ export function analyserVersants(D, dw, dh, carte, cadre, W, H, f = 0.8 * Math.m
   if (!r.plans.length) return null;
   let lab = partager(d, w, h, T, r, cam);
   // deux versants presque parallèles qui se touchent, sans marche entre eux : le même versant (toit un peu bombé)
-  for (let tour = 0; tour < 6; tour++) {
+  for (let tour = 0; tour < 8; tour++) {
     const K = r.plans.length, contact = new Map(), cases = r.plans.map(() => []);
     for (let i = 0; i < w * h; i++) {
       const a = lab[i]; if (a < 0 || a >= K) continue;
@@ -639,8 +639,12 @@ export function analyserVersants(D, dw, dh, carte, cadre, W, H, f = 0.8 * Math.m
     }
     let best = null;
     for (const [c, l] of contact) {
-      const a = c >> 6, b = c & 63, ang = angle(r.plans[a].n, r.plans[b].n), petit = Math.min(cases[a].length, cases[b].length);
-      if (ang > 15 || l < Math.max(5, 0.25 * Math.sqrt(petit)) || !petit) continue;
+      const a = c >> 6, b = c & 63, ang = angle(r.plans[a].n, r.plans[b].n), petit = Math.min(cases[a].length, cases[b].length), grand = Math.max(cases[a].length, cases[b].length);
+      // deux vrais versants font un angle franc (30° et plus) : un petit morceau à peine tourné par rapport au grand (à côté
+      // d'une lucarne, d'une échelle) est une erreur de profondeur, il suit le grand
+      const erreur = ang > 15 && ang < 27 && petit < 0.5 * grand;
+      if ((ang > 15 && !erreur) || l < Math.max(5, 0.25 * Math.sqrt(petit)) || !petit) continue;
+      if (erreur) { if (!best) best = { a, b, ang, z: cases[cases[a].length > cases[b].length ? a : b], p: r.plans[cases[a].length > cases[b].length ? a : b].p }; continue; }
       const z = cases[a].concat(cases[b]), p = ajuster(d, w, z); if (!p) continue;
       const e = z.filter((_, k) => k % 7 === 0).map((i) => Math.abs(p[0] * (i % w) + p[1] * ((i / w) | 0) + p[2] - d[i]) / d[i]);
       if (med(e) > 0.045) continue;
