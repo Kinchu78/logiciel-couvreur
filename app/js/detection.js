@@ -2026,10 +2026,13 @@ export async function enleverZone(photo, masquePan, x, y) {
 
 // Le corps d'une face, sans les bouts étroits (bord de cheminée) ni les morceaux à part : c'est lui qui donne les coins
 function corpsDuMasque(m, W, H) {
-  const a = aire(m), r = Math.max(2, Math.round(Math.sqrt(a) * 0.035)), out = new Uint8Array(W * H);
-  const zs = zones(dilater(eroder(m, W, H, r), W, H, r), W, H, a * 0.12);
+  // trous bouchés d'abord : autour des panneaux solaires, il ne reste que des bandes de tuiles étroites
+  const plein = new Uint8Array(W * H).fill(1), vide = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) vide[i] = m[i] ? 0 : 1;
+  for (const z of zones(vide, W, H, 1)) if (z.pixels.some((i) => i < W || i >= W * (H - 1) || i % W === 0 || i % W === W - 1)) for (const i of z.pixels) plein[i] = 0;
+  const a = aire(plein), r = Math.max(2, Math.round(Math.sqrt(a) * 0.035)), out = new Uint8Array(W * H);
   let garde = 0;
-  for (const z of zs) for (const i of z.pixels) if (m[i]) { out[i] = 1; garde++; }
+  for (const z of zones(dilater(eroder(plein, W, H, r), W, H, r), W, H, a * 0.12)) for (const i of z.pixels) if (plein[i]) { out[i] = 1; garde++; }
   return garde > 0.8 * a ? out : m;
 }
 
