@@ -1,6 +1,7 @@
 import { compterTuiles } from './echelle.js';
 import { analyserVersants, toitParVersants, reperesVersants, calerBords, finirCiel, finirRestes, finirLisere, aretesVersants } from './versants.js';
 import { trierTuiles, ajusterCouleur } from './couleur.js';
+import { petitsToits } from './lucarnes.js';
 
 // Détection automatique d'une face de toit à partir d'un point touché sur la photo.
 
@@ -603,12 +604,20 @@ async function facesParVersants(photo, faces, carte) {
   ajusterCouleur({ W, H, masques: T.masques, tri: trierTuiles({ lab, carte, W, H, cadre }), carte, exclu: T.exclu, ciel, panneaux,
     tuile: (k) => ressemble(avant[k]), ombre: (k) => ressemble(avant[k], true) });
   const aretes = aretesVersants({ W, H, masques: T.masques, lignes: T.lignes, regle: T.regle, ciel, reperes });
+  const toit = new Uint8Array(N);
+  for (const m of T.masques) for (let i = 0; i < N; i++) if (m.masque[i]) toit[i] = 1;
+  const lucarnes = petitsToits({ lab, toit, ciel, W, H, masques: T.masques, reperes });
+  // joues vues de côté : du mur ou du bardage, pas des tuiles
+  for (const l of lucarnes.flat()) {
+    const couvert = new Uint8Array(N); for (const f of l.faces) remplirPolygone(f.bord, W, H, (i) => { couvert[i] = 1; });
+    for (const t of l.joues) remplirPolygone(t, W, H, (i) => { if (toit[i] && !couvert[i]) { toit[i] = 0; for (const m of T.masques) if (m.masque[i]) { m.masque[i] = 0; m.aire--; } } });
+  }
   const cote = coteSoleil(T.masques, reperes, lum);
   const out = [];
   T.masques.forEach((m, k) => {
     const q = reperes[k]; if (m.aire < N * 0.0015) return;
     out.push({ masque: m.masque, aire: m.aire, proba: 0.9, etroit: false, mesures: null, chantier: false,
-      versant: q.coins && { coins: q.coins, L: q.L, R: q.R, focale: q.f, haut: q.haut, cote, aretes: aretes.filter((a) => a.versant === k).map(({ type, p, q: b, dp, dq, long, nx, ny, bord }) => ({ type, p, q: b, dp, dq, long, nx, ny, bord })) } });
+      versant: q.coins && { coins: q.coins, L: q.L, R: q.R, focale: q.f, haut: q.haut, cote, lucarnes: lucarnes[k], aretes: aretes.filter((a) => a.versant === k).map(({ type, p, q: b, dp, dq, long, nx, ny, bord }) => ({ type, p, q: b, dp, dq, long, nx, ny, bord })) } });
   });
   if (!out.length) return null;
   if (faces.panneaux) out.panneaux = faces.panneaux;

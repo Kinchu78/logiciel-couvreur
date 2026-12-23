@@ -4,7 +4,7 @@
 // 2. la lumière du toit d'origine (grands dégradés, versant à l'ombre) est reportée ;
 // 3. les zones à garder (lucarnes, cheminées, fenêtres de toit) ne sont pas touchées.
 
-import { transformPan, inverse, appliquer } from './geom.js';
+import { transformPan, homographie, inverse, appliquer } from './geom.js';
 import { profilTuile, motifTuile, eclairage, poserMotif, poserAretes } from './tuile-neuve.js';
 import { geometriePose } from './pans.js';
 
@@ -124,6 +124,27 @@ function dessinerLucarnes(plan, profil, alpha, clarte, W, H) {
   }
 }
 
+// Petits toits des lucarnes d'un versant fini (js/lucarnes.js) : chaque petit pan est posé dans son propre plan
+function dessinerPetitsToits(geo, profil, alpha, partout, clarte, petit, W, H) {
+  for (const l of geo.petitsToits) {
+    for (const f of l.faces) {
+      const T = homographie([[0, 0], [f.L, 0], [f.L, f.R], [0, f.R]], f.coins), Ti = T && inverse(T); if (!Ti) continue;
+      const garde = new Uint8Array(W * H), xs = f.bord.map((c) => c[0]), ys = f.bord.map((c) => c[1]);
+      for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(H - 1, Math.ceil(Math.max(...ys))); y++) for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(W - 1, Math.ceil(Math.max(...xs))); x++) {
+        const i = y * W + x; if (alpha[i] <= 0) continue;
+        let dedans = false;
+        for (let a = 0, b = f.bord.length - 1; a < f.bord.length; b = a++) if ((ys[a] > y + 0.5) !== (ys[b] > y + 0.5) && x + 0.5 < xs[a] + (xs[b] - xs[a]) * (y + 0.5 - ys[a]) / (ys[b] - ys[a])) dedans = !dedans;
+        if (dedans) { garde[i] = 1; petit[i] = 1; }
+      }
+      const { vue, soleil } = eclairage(T, f.L, f.R, W, H, geo.focale, geo.haut, geo.cote || -1);
+      poserMotif(motifTuile(profil, vue, soleil), Ti, f.R, garde, clarte, W, H);
+    }
+    // arêtiers à la mesure du petit toit
+    const k = Math.min(0.8, l.faces[l.faces.length - 1].L / 2);
+    poserAretes(l.aretes.map((a) => (a.type === 'noue' ? { ...a, dp: a.dp * 0.6, dq: a.dq * 0.6, fonce: 0.4 } : { ...a, dp: a.dp * k, dq: a.dq * k })), partout, clarte, W, H, geo.cote || -1);
+  }
+}
+
 // Faîtage d'un pan placé à la main (sans versant trouvé sur la photo) : son bord du haut
 function faitageSimple(pan, Hm) {
   if (pan.forme === 'triangle' || pan.faitage === false) return [];
@@ -161,7 +182,7 @@ async function masqueDuPan(pan, W, H) {
 
 // Lumière du toit d'origine : seulement les grands dégradés de chaque pan (soleil, versant à l'ombre), pas les coulures
 // ni la mousse des anciennes tuiles. Calculée en petit, puis remise à la taille de la photo.
-function lumiereDuToit(L, panIdx, alpha, pans, W, H) {
+function lumiereDuToit(L, panIdx, alpha, pans, petit, W, H) {
   const e = Math.max(1, Math.round(Math.max(W, H) / 400)), w = Math.ceil(W / e), h = Math.ceil(H / e), n = w * h, sigma = Math.max(w, h) / 30;
   const refs = [], cartes = [];
   let lum = 0, nb = 0;
@@ -169,7 +190,7 @@ function lumiereDuToit(L, panIdx, alpha, pans, W, H) {
     // en chantier, la luminosité de la photo est celle des liteaux et des tuiles déposées : éclairage uniforme
     if (pans[p].chantier) { cartes.push(null); continue; }
     const s = new Float32Array(n), m = new Float32Array(n), ech = [];
-    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if (panIdx[i] !== p) continue; const j = ((y / e) | 0) * w + ((x / e) | 0); s[j] += L[i]; m[j]++; if (i % 5 === 0) ech.push(L[i]); }
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; if (panIdx[i] !== p || petit[i]) continue; const j = ((y / e) | 0) * w + ((x / e) | 0); s[j] += L[i]; m[j]++; if (i % 5 === 0) ech.push(L[i]); }
     if (!ech.length) { cartes.push(null); continue; }
     const med = mediane(ech) || 1, plein = new Float32Array(n), garde = new Float32Array(n);
     let tot = 0;
@@ -180,6 +201,8 @@ function lumiereDuToit(L, panIdx, alpha, pans, W, H) {
     if (reste < 0.15 * tot) for (let j = 0; j < n; j++) garde[j] = plein[j];
     const num = new Float32Array(n); for (let j = 0; j < n; j++) num[j] = s[j] * garde[j];
     const a = flou(num, w, h, sigma), b = flou(garde, w, h, sigma), c = new Float32Array(n);
+    // au milieu d'un petit toit de lucarne, loin de toute mesure : la lumière d'ensemble du versant
+    if (petit.some((v) => v)) { const a2 = flou(num, w, h, 4 * sigma), b2 = flou(garde, w, h, 4 * sigma); for (let j = 0; j < n; j++) { const k = 0.05 * Math.max(0, 1 - 2 * b[j]); a[j] += k * (b2[j] > 1e-3 ? a2[j] / b2[j] : med); b[j] += k; } }
     for (let j = 0; j < n; j++) { c[j] = b[j] > 1e-5 ? a[j] / b[j] : med; if (plein[j]) refs.push(c[j]); }
     for (let j = 0; j < n; j++) if (garde[j] > 0.5) { lum += s[j]; nb++; }
     cartes.push(c);
@@ -252,10 +275,12 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   }
   for (const plan of lucarnes) dessinerLucarnes(plan, profil, alpha, clarte, W, H);
   poserAretes(aretes, partout, clarte, W, H, cote);
+  const petit = new Uint8Array(N);
+  for (const geo of new Set(geos)) if (geo.petitsToits && geo.petitsToits.length) dessinerPetitsToits(geo, profil, alpha, partout, clarte, petit, W, H);
 
   const L = new Float32Array(N);
   for (let i = 0; i < N; i++) L[i] = 0.299 * src[i * 4] + 0.587 * src[i * 4 + 1] + 0.114 * src[i * 4 + 2];
-  const { ratio, lumPhoto } = lumiereDuToit(L, panIdx, alpha, pans, W, H);
+  const { ratio, lumPhoto } = lumiereDuToit(L, panIdx, alpha, pans, petit, W, H);
   // coloris gris (ardoise, anthracite…) : les photos fabricant ont souvent une dominante (ciel, herbe) qui
   // donnerait un toit vert ou bleu ; on garde un gris presque neutre
   let moyenne = tex.moyenne;

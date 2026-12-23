@@ -116,20 +116,22 @@ export function ajusterCouleur({ W, H, masques, tri, carte, exclu, ciel, panneau
     vu.fill(0);
     for (let s = 0; s < N; s++) {
       if (plus[s] < 0 || vu[s] || L[s] >= 0 || (exclu[s] ? 1 : 0) !== dedans) continue;
-      const pile = [s], z = [], rangs = new Map(); vu[s] = 1; let toit = 0, air = 0, libres = 0, reste = 0, haut = 0, bas = 0;
+      const pile = [s], z = [], rangs = new Map(); vu[s] = 1; let toit = 0, air = 0, libres = 0, reste = 0, haut = 0, bas = 0, gauche = 0, droite = 0, xa = W, xb = 0;
       while (pile.length) {
-        const i = pile.pop(), x = i % W, y = (i / W) | 0, g = rangs.get(y); z.push(i);
+        const i = pile.pop(), x = i % W, y = (i / W) | 0, g = rangs.get(y); z.push(i); xa = Math.min(xa, x); xb = Math.max(xb, x);
         if (!g) rangs.set(y, [x, x]); else { g[0] = Math.min(g[0], x); g[1] = Math.max(g[1], x); }
         for (const v of voisins) {
           const j = i + v;
-          if (L[j] >= 0) { toit++; if (v === -W) haut++; else if (v === W) bas++; } else if (plus[j] >= 0 && (exclu[j] ? 1 : 0) === dedans) { if (!vu[j]) { vu[j] = 1; pile.push(j); } } else if (ciel[j]) air++; else { const l = i + v * jeu; if (l >= 0 && l < N && (L[l] >= 0 || S[l] < 0)) { if (L[l] >= 0) toit++; else reste++; } }
+          if (L[j] >= 0) { toit++; if (v === -W) haut++; else if (v === W) bas++; else if (v < 0) gauche++; else droite++; } else if (plus[j] >= 0 && (exclu[j] ? 1 : 0) === dedans) { if (!vu[j]) { vu[j] = 1; pile.push(j); } } else if (ciel[j]) air++; else { const l = i + v * jeu; if (l >= 0 && l < N && (L[l] >= 0 || S[l] < 0)) { if (L[l] >= 0) toit++; else reste++; } }
         }
       }
       for (const [y, [a, b]] of rangs) if (ciel[y * W + Math.max(0, a - jeu)] && ciel[y * W + Math.min(W - 1, b + jeu)]) libres++;
       let sur = 0, teinte = 0; for (const i of z) { sur += carte[i]; teinte += S[i]; }
       const sure = sur > 0.6 * z.length;
       if (sure !== sures || z.length <= 4 || air > toit || toit <= 0.08 * reste || libres >= 0.35 * rangs.size) continue;
-      if (sure || (haut > 0.3 * bas && toit > (teinte > 2.4 * z.length ? 0.45 : 1) * (reste + air))) for (const i of z) L[i] = plus[i];
+      // rangs restés sous une fenêtre de lucarne : bande mince, de la couleur des tuiles, tenue par le toit à ses deux bouts
+      const l = xb - xa + 1, pont = gauche > 2 && droite > 2 && bas < 0.5 * l && l > 0.04 * T && z.length < 0.15 * l * l && teinte > 1.6 * z.length;
+      if (sure || pont || (haut > 0.3 * bas && toit > (teinte > 2.4 * z.length ? 0.45 : 1) * (reste + air))) for (const i of z) L[i] = plus[i];
     }
   }
   if (bandes()) rogner();

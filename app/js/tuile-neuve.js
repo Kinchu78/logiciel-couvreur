@@ -154,7 +154,7 @@ export function poserMotif(M, Hinv, ramp, garde, clarte, W, H) {
 }
 
 // Tuiles faîtières et arêtiers (demi-ronds de 40 cm, joint à recouvrement), rives et noues, dessinés sur la clarté.
-// aretes : { type, p, q, dp, dq (pixels par mètre à chaque bout), long (m), nx, ny (vers le dehors, si bord du toit) }
+// aretes : { type, p, q, dp, dq (pixels par mètre à chaque bout), long (m), nx, ny (vers le dehors, si bord du toit), fonce (noue) }
 export function poserAretes(aretes, garde, clarte, W, H, cote = -1) {
   const demi = { faitage: 0.115, aretier: 0.105, rive: 0.055, noue: 0.035 };
   for (const type of ['noue', 'rive', 'aretier', 'faitage']) for (const a of aretes) {
@@ -170,7 +170,7 @@ export function poserAretes(aretes, garde, clarte, W, H, cote = -1) {
       const i = y * W + x; if (!garde[i]) continue;
       const X = x + 0.5 - a.p[0], Y = y + 0.5 - a.p[1], t = (X * ux + Y * uy) / L; if (t < -0.004 || t > 1.004) continue;
       const w = wp + (wq - wp) * t, d = (X * nx + Y * ny) / w - dec, ad = Math.abs(d), px = 0.5 / w;
-      if (type === 'noue') { const k = Math.max(0, 1 - Math.max(0, ad - 0.7) / (0.6 + 2 * px)); clarte[i] *= 1 - 0.55 * Math.min(1, k); continue; }
+      if (type === 'noue') { const k = Math.max(0, 1 - Math.max(0, ad - 0.7) / (0.6 + 2 * px)); clarte[i] *= 1 - (a.fonce || 0.55) * Math.min(1, k); continue; }
       if (ad > 1.9) continue;
       const plein = Math.min(1, Math.max(0, (1 - ad) / (2 * px) + 0.5));
       // ombre de contact de part et d'autre

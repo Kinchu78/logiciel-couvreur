@@ -59,6 +59,7 @@ export function geometriePose(pans) {
   return pans.map((p) => {
     if (!p.plan || !p.plan.echelle) return p.plan && p.plan.coins && p.plan.largeurBas > 0 && p.plan.rampant > 0 ? p.plan : p;
     const e = mesuree * p.plan.echelle;
-    return { ...p.plan, largeurBas: p.plan.L * e, rampant: p.plan.R * e, aretes: p.plan.aretes.map((a) => ({ ...a, dp: a.dp / e, dq: a.dq / e, long: a.long * e })) };
+    return { ...p.plan, largeurBas: p.plan.L * e, rampant: p.plan.R * e, aretes: p.plan.aretes.map((a) => ({ ...a, dp: a.dp / e, dq: a.dq / e, long: a.long * e })),
+      petitsToits: (p.plan.lucarnes || []).map((l) => ({ faces: l.faces.map((f) => ({ ...f, L: f.L * e, R: f.R * e })), aretes: l.aretes.map((a) => ({ ...a, dp: a.dp / e, dq: a.dq / e, long: a.long * e })) })), lucarnes: null };
   });
 }
