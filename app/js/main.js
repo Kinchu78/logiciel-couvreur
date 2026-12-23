@@ -366,7 +366,6 @@ editeur.addEventListener('pointerdown', (ev) => {
     return;
   }
   if (modeTouche === 'toit') { modeTouche = null; detecterToit(x, y); return; }
-  if (modeTouche === 'lucarne') { modeTouche = null; enleverLucarne(x, y); return; }
   const seuil = 26 / echelle;
   const p = ch.pans[panActif];
   const proche = (pts) => {
@@ -502,7 +501,6 @@ function majPanneauPan() {
   }
   $('#btn-suppr-zone').hidden = zoneActive < 0;
   $('#btn-autre-contour').hidden = !(p.masque && contours.panId === p.id && contours.liste.length > 1);
-  $('#btn-retirer-lucarne').hidden = !p.masque;
   $('#btn-effacer-contour').hidden = !p.masque;
   $('#aide-pans').innerHTML = p.forme === 'triangle'
     ? 'Placez <b>1</b> sur la pointe de la croupe, <b>2</b> et <b>3</b> aux coins du bas, côté gouttière (droite, gauche). Une loupe aide à viser.'
@@ -539,15 +537,6 @@ $('#pan-nom').addEventListener('input', (e) => {
   dessinerEditeur();
 });
 $('#pan-double').addEventListener('change', (e) => { ch.pans[panActif].double = e.target.checked; sauver(); });
-$('#btn-zone').addEventListener('click', () => {
-  const p = ch.pans[panActif];
-  const [cx, cy] = centre(p.coins);
-  const t = Math.min(photo.width, photo.height) * 0.07;
-  p.exclusions = p.exclusions || [];
-  p.exclusions.push([[cx - t, cy - t], [cx + t, cy - t], [cx + t, cy + t], [cx - t, cy + t]]);
-  zoneActive = p.exclusions.length - 1; calques = null; sauver(); majPanneauPan();
-  toast('Placez les 4 coins blancs autour de la lucarne, de la cheminée ou du Velux : cette partie ne sera pas recouverte.');
-});
 $('#btn-suppr-zone').addEventListener('click', () => {
   const p = ch.pans[panActif];
   if (zoneActive < 0) return;
@@ -562,7 +551,7 @@ $('#btn-suppr-pan').addEventListener('click', () => {
 
 // ---------- détection automatique du toit ----------
 let detectionAuto = false;
-let modeTouche = null; // 'toit' | 'lucarne' : le prochain toucher sur la photo lance la détection
+let modeTouche = null; // 'toit' : le prochain toucher sur la photo lance la détection
 let contours = { panId: null, liste: [], index: 0 };
 const teintes = new Map();
 
@@ -592,9 +581,10 @@ function etatDetection(txt, ok = false) {
 }
 
 let detectionEnCours = false;
+const clePhoto = () => ch.photoId || `${ch.id}-${photo.width}x${photo.height}`;
 async function analyserPhoto() {
   etatDetection('Analyse de la photo… (quelques secondes la première fois)');
-  await detection.analyser(photo, ch.photoId || `${ch.id}-${photo.width}x${photo.height}`);
+  await detection.analyser(photo, clePhoto());
 }
 
 async function detecterToit(x, y, auto = false) {
@@ -677,34 +667,10 @@ async function trouverToutesFaces(auto = false) {
   if (!trouve) detecterToit(photo.width * 0.5, photo.height * 0.38, true);
 }
 
-async function enleverLucarne(x, y) {
-  const pan = ch.pans[panActif];
-  if (!pan.masque || detectionEnCours) return;
-  detectionEnCours = true;
-  try {
-    await analyserPhoto();
-    const W = photo.width, H = photo.height;
-    const masquePan = await detection.dataURLVersMasque(pan.masque, W, H);
-    if (!(await detection.enleverZone(photo, masquePan, x, y))) { etatDetection('Lucarne non trouvée. Touchez-la au milieu, ou ajoutez-la à la main avec « + Lucarne, cheminée ou Velux ».'); return; }
-    pan.masque = detection.masqueVersDataURL(masquePan, W, H);
-    calques = null; sauver(); majPanneauPan();
-    etatDetection('Lucarne enlevée : elle ne sera pas recouverte.', true);
-  } catch (e) {
-    console.error(e);
-    etatDetection('Impossible d\'enlever la lucarne automatiquement. Ajoutez-la à la main.');
-  } finally {
-    detectionEnCours = false;
-  }
-}
-
 $('#btn-toutes-faces').addEventListener('click', () => trouverToutesFaces());
 $('#btn-detecter').addEventListener('click', () => {
   modeTouche = 'toit';
   etatDetection('Touchez le milieu de la face du toit sur la photo.');
-});
-$('#btn-retirer-lucarne').addEventListener('click', () => {
-  modeTouche = 'lucarne';
-  etatDetection('Touchez la lucarne (ou la cheminée, le Velux) sur la photo.');
 });
 $('#btn-autre-contour').addEventListener('click', () => {
   const pan = ch.pans[panActif];
@@ -723,26 +689,42 @@ $('#btn-effacer-contour').addEventListener('click', () => {
 const pinceau = creerPinceau({
   photo: () => photo, pans: () => ch.pans, choisir: (i) => { panActif = i; }, redessiner: () => { dessinerEditeur(); $('#btn-pinceau-annuler').disabled = !pinceau.annulable; },
   enregistrer: () => { calques = null; sauver(); }, couleur: (i) => COULEURS[i % COULEURS.length],
+  objet: async (couvert, x, y, mode) => {
+    await detection.analyser(photo, clePhoto());
+    return detection.objetTouche(photo, couvert, x, y, mode);
+  },
+  dire: (etat) => { $('#aide-pinceau').textContent = DIRE[etat][pinceau.mode]; $('#aide-pinceau').classList.toggle('attend', etat === 'cherche'); $('#btn-pinceau-fin').disabled = etat === 'cherche'; },
 });
+const DIRE = {
+  debut: {
+    enlever: 'Touchez la lucarne, la cheminée ou le Velux : son contour est trouvé tout seul et il ne sera pas recouvert. Pour un petit bout, passez le doigt dessus.',
+    ajouter: 'Touchez le bout de toit oublié, ou passez le doigt dessus : il sera recouvert.',
+  },
+  cherche: { enlever: 'Je cherche son contour…', ajouter: 'Je cherche son contour…' },
+  trouve: {
+    enlever: 'C\'est fait : il ne sera pas recouvert. S\'il en reste un bout, touchez-le aussi.',
+    ajouter: 'C\'est fait : il sera recouvert. S\'il en reste un bout, touchez-le aussi.',
+  },
+  deja: { enlever: 'Cet endroit n\'est déjà pas recouvert.', ajouter: 'Cet endroit est déjà recouvert.' },
+  rien: { enlever: 'Contour pas trouvé ici : passez le doigt dessus.', ajouter: 'Contour pas trouvé ici : passez le doigt dessus.' },
+};
 function majRetouche() {
   $$('#mode-pinceau button').forEach((b) => b.classList.toggle('actif', b.dataset.mode === pinceau.mode));
-  $('#aide-pinceau').textContent = pinceau.mode === 'ajouter'
-    ? 'Passez le doigt sur les vieilles tuiles oubliées : elles seront recouvertes.'
-    : 'Passez le doigt sur ce qui ne doit pas être recouvert (cheminée, fenêtre de toit, mur…).';
+  $('#aide-pinceau').textContent = DIRE.debut[pinceau.mode]; $('#aide-pinceau').classList.remove('attend'); $('#btn-pinceau-fin').disabled = false;
   $('#btn-pinceau-fin').firstChild.textContent = ch.colorisId ? 'Voir le rendu ' : 'C\'est bon ';
 }
-async function ouvrirRetouche() {
+async function ouvrirRetouche(mode) {
   modeTouche = null; zoneActive = -1; etatDetection('');
   $('[data-etape="pans"].etape').classList.add('retouche');
-  await pinceau.ouvrir(); majRetouche();
+  await pinceau.ouvrir(mode); majRetouche();
 }
 function finRetouche() {
   pinceau.fermer(); loupe.hidden = true;
   $('[data-etape="pans"].etape').classList.remove('retouche');
   if (etape === 'pans') majPanneauPan();
 }
-$('#btn-pinceau').addEventListener('click', ouvrirRetouche);
-$('#btn-corriger').addEventListener('click', () => { allerA('pans'); ouvrirRetouche(); });
+for (const [id, mode] of [['#btn-lucarne', 'enlever'], ['#btn-pinceau', 'ajouter']]) $(id).addEventListener('click', () => ouvrirRetouche(mode));
+for (const [id, mode] of [['#btn-corriger-lucarne', 'enlever'], ['#btn-corriger', 'ajouter']]) $(id).addEventListener('click', () => { allerA('pans'); ouvrirRetouche(mode); });
 $$('#mode-pinceau button').forEach((b) => b.addEventListener('click', () => { pinceau.regler({ mode: b.dataset.mode }); majRetouche(); }));
 $('#taille-pinceau').addEventListener('input', (e) => pinceau.regler({ taille: e.target.value / 1000 }));
 $('#btn-pinceau-annuler').addEventListener('click', () => pinceau.annuler());

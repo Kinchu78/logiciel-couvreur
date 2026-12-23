@@ -122,7 +122,8 @@ window.lancer = async (sc) => {
     if (!l.length) { res.journal.push(`face ${k + 1} : rien`); vus.push({ masque: new Uint8Array(W * H), point: [x, y] }); continue; }
     const c = l[f.index ?? l.choisi];
     for (const [lx, ly] of f.lucarnes || []) {
-      const ok = await detection.enleverZone(photo, c.masque, lx * W, ly * H);
+      const o = await detection.objetTouche(photo, c.masque, lx * W, ly * H, 'enlever'), ok = !!o?.masque;
+      if (ok) for (let i = 0; i < W * H; i++) if (o.masque[i]) c.masque[i] = 0;
       res.journal.push(`face ${k + 1} lucarne ${ok ? 'enlevée' : 'non trouvée'}`);
     }
     const geo = detection.coinsDepuisMasque(c.masque, W, H);
