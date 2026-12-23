@@ -83,10 +83,10 @@ window.mesures = function (photo, m) {
 function planVersants(photo, fs) {
   const W = photo.width, H = photo.height, plans = new Map();
   for (const [g, pl] of (fs.plans || []).entries()) {
-    if (pl.membres.length < 2) continue;
+    if (pl.membres.length < 2 && !(pl.lucarnes && pl.lucarnes.length)) continue;
     const geo = pl.coins ? { forme: 'rectangle', coins: pl.coins } : detection.coinsDepuisMasque(pl.masque, W, H);
     if (!geo) continue;
-    const plan = { id: `v${g}`, forme: geo.forme, coins: geo.coins };
+    const plan = { id: `v${g}`, forme: geo.forme, coins: geo.coins, lucarnes: pl.lucarnes || [] };
     const e = estimerDimensions(photo, plan, pl.masque);
     if (!e) continue;
     plans.set(g, Object.assign(plan, { largeurBas: e.largeurBas, largeurHaut: e.largeurHaut || '', rampant: e.rampant }));

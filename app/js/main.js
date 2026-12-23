@@ -618,10 +618,10 @@ const panVide = (p) => !p.masque && !num(p.largeurBas) && !num(p.rampant);
 function planVersants(fs) {
   const W = photo.width, H = photo.height, plans = new Map();
   for (const [g, pl] of (fs.plans || []).entries()) {
-    if (pl.membres.length < 2) continue;
+    if (pl.membres.length < 2 && !(pl.lucarnes && pl.lucarnes.length)) continue;
     const geo = pl.coins ? { forme: 'rectangle', coins: pl.coins } : detection.coinsDepuisMasque(pl.masque, W, H);
     if (!geo) continue;
-    const plan = { id: `v${g}`, forme: geo.forme, coins: geo.coins };
+    const plan = { id: `v${g}`, forme: geo.forme, coins: geo.coins, lucarnes: pl.lucarnes || [] };
     let e = null;
     try { e = estimerDimensions(photo, plan, pl.masque); } catch (err) { console.error(err); }
     if (!e) continue;
