@@ -1,4 +1,5 @@
 import { compterTuiles } from './echelle.js';
+import { analyserVersants, toitParVersants, reperesVersants, calerBords, finirCiel, finirRestes, finirLisere, aretesVersants } from './versants.js';
 
 // Détection automatique d'une face de toit à partir d'un point touché sur la photo.
 
@@ -88,7 +89,7 @@ export async function carteToit(photo) {
 }
 
 // Carte remise à la taille W × H
-function agrandirCarte(carte, W, H) {
+export function agrandirCarte(carte, W, H) {
   const k = 256 / Math.max(W, H), out = new Float32Array(W * H);
   for (let y = 0; y < H; y++) {
     const v = Math.min(Math.max((y + 0.5) * k - 0.5, 0), 254.999), y0 = v | 0, fy = v - y0;
@@ -147,7 +148,7 @@ export function nettoyer(masque, W, H, px, py) {
 export const aire = (m) => { let a = 0; for (let i = 0; i < m.length; i++) a += m[i]; return a; };
 
 // ---------- recherche d'une face de toit ----------
-function masqueCiel(pix, W, H) {
+export function masqueCiel(pix, W, H) {
   const semble = new Uint8Array(W * H);
   for (let i = 0; i < W * H; i++) {
     const r = pix[i * 4], g = pix[i * 4 + 1], b = pix[i * 4 + 2];
@@ -543,9 +544,77 @@ async function facesParCarte(photo, petit, carte, progression) {
   absorber(faces, ev, W, H);
   progression?.(0.88);
   couperEgout(photo, faces, ev);
-  progression?.(0.92);
+  progression?.(0.9);
   await affinerFaces(photo, faces, ev);
+  progression?.(0.93);
+  // toit fini (pas un chantier, traité à part) : un versant = une face, avec sa pente et le sens de ses rangs
+  if (!faces.some((f) => f.chantier && f.proba >= 0.5)) {
+    try { return (await facesParVersants(photo, faces, ev.carte)) || faces; } catch (e) { console.error('versants indisponibles', e); }
+  }
   return faces;
+}
+
+// Profondeur estimée sur une partie [x0, y0, x1, y1] de la photo
+async function profondeur(photo, [x0, y0, x1, y1]) {
+  const w0 = x1 - x0, h0 = y1 - y0, k = 518 / Math.max(w0, h0), w = Math.max(14, Math.round(w0 * k / 14) * 14), h = Math.max(14, Math.round(h0 * k / 14) * 14);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const cx = c.getContext('2d', { willReadFrequently: true });
+  cx.imageSmoothingQuality = 'high';
+  cx.drawImage(photo, x0, y0, w0, h0, 0, 0, w, h);
+  const pixels = cx.getImageData(0, 0, w, h).data;
+  const r = await appel({ type: 'profondeur', pixels, w, h }, [pixels.buffer]);
+  return { d: r.d, w, h };
+}
+
+// Reprend le toit trouvé par les contours et le découpe en versants plans : chaque versant est recouvert jusqu'à ses
+// bords, sans les murs, les cheminées ni les fenêtres de toit. Rend des faces avec un « versant » : le rectangle du
+// versant vu en perspective, ses côtés (unité commune à tout le toit) et ses arêtes.
+async function facesParVersants(photo, faces, carte) {
+  const W = photo.width, H = photo.height, N = W * H, U = new Uint8Array(N);
+  let x0 = W, x1 = 0, y0 = H, y1 = 0, nu = 0;
+  for (const f of faces) if (f.proba >= 0.5) for (let i = 0; i < N; i++) if (f.masque[i] && !U[i]) { U[i] = 1; nu++; }
+  // cadre : le toit de la carte et celui des contours, avec de la marge autour
+  for (let i = 0; i < N; i++) if (U[i] || (faces.panneaux && faces.panneaux[i])) { const x = i % W, y = (i / W) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (nu < N * 0.004) return null;
+  const mx = 0.2 * Math.max(x1 - x0, y1 - y0), cadre = [Math.max(0, x0 - mx), Math.max(0, y0 - mx), Math.min(W, x1 + 1 + mx), Math.min(H, y1 + 1 + mx)].map(Math.round);
+  const P = await profondeur(photo, cadre);
+  const V = analyserVersants(P.d, P.w, P.h, carte, cadre, W, H);
+  if (!V) return null;
+  const pix = photo.getContext('2d').getImageData(0, 0, W, H).data, lab = labImage(pix, N), ciel = masqueCiel(pix, W, H);
+  const panneaux = faces.panneaux || new Uint8Array(N);
+  const ressemble = (m, ombre) => {
+    const st = statsTuiles(lab, m); if (!st) return () => false;
+    const ombree = (i) => memeTuileOmbre(lab, i, st) || ombrePortee(lab, i, st);
+    return ombre ? ombree : (i) => distTuile(lab, i, st) < 2.2 || ombree(i);
+  };
+  const T = toitParVersants({ U, panneaux, ciel, lab, carte, W, H, V, ressemble });
+  let couvert = 0; for (const m of T.masques) couvert += m.aire;
+  if (!T.masques.length || couvert < 0.4 * nu) return null;
+  const lum = new Float32Array(N); for (let i = 0; i < N; i++) lum[i] = 0.299 * pix[i * 4] + 0.587 * pix[i * 4 + 1] + 0.114 * pix[i * 4 + 2];
+  const reperes = reperesVersants({ lum, W, H, V, masques: T.masques, lignes: T.lignes });
+  calerBords({ W, H, masques: T.masques, reperes, lab, exclu: T.exclu, ciel, murs: T.murs, ressemble });
+  finirCiel({ W, H, masques: T.masques, ciel, exclu: T.exclu, ressemble });
+  finirRestes({ W, H, masques: T.masques, ciel, exclu: T.exclu, murs: T.murs, ressemble });
+  finirLisere({ W, H, masques: T.masques, ciel, lab });
+  const aretes = aretesVersants({ W, H, masques: T.masques, lignes: T.lignes, regle: T.regle, ciel, reperes });
+  const cote = coteSoleil(T.masques, reperes, lum);
+  const out = [];
+  T.masques.forEach((m, k) => {
+    const q = reperes[k]; if (m.aire < N * 0.0015) return;
+    out.push({ masque: m.masque, aire: m.aire, proba: 0.9, etroit: false, mesures: null, chantier: false,
+      versant: q.coins && { coins: q.coins, L: q.L, R: q.R, focale: q.f, haut: q.haut, cote, aretes: aretes.filter((a) => a.versant === k).map(({ type, p, q: b, dp, dq, long, nx, ny, bord }) => ({ type, p, q: b, dp, dq, long, nx, ny, bord })) } });
+  });
+  if (!out.length) return null;
+  if (faces.panneaux) out.panneaux = faces.panneaux;
+  return out;
+}
+
+// Soleil à gauche (-1) ou à droite (1) : le côté des versants les plus clairs
+function coteSoleil(masques, reperes, lum) {
+  const s = [0, 0], n = [0, 0];
+  masques.forEach(({ masque }, k) => { const c = -reperes[k].n[0]; if (Math.abs(c) < 0.2) return; const j = c > 0 ? 1 : 0; for (let i = 0; i < masque.length; i += 7) if (masque[i]) { s[j] += lum[i]; n[j]++; } });
+  return n[0] && n[1] && s[1] / n[1] > 1.06 * s[0] / n[0] ? 1 : -1;
 }
 
 // Bande au moins 5 fois plus longue que large, de même teinte que les tuiles
@@ -992,7 +1061,7 @@ function couperEgout(photo, faces, evG) {
 
 // ---------- contours propres : bords, morceaux oubliés, fenêtres et lucarnes ----------
 // Couleur Lab (approchée) de chaque pixel, pour comparer aux tuiles d'une face
-function labImage(pix, n) {
+export function labImage(pix, n) {
   const lab = new Float32Array(n * 3);
   const f = (t) => (t > 0.008856 ? Math.cbrt(t) : 7.787 * t + 16 / 116);
   const lin = new Float32Array(256);
@@ -1006,7 +1075,7 @@ function labImage(pix, n) {
 }
 
 // Couleur type des tuiles d'une face : médiane et écart (80e centile des distances)
-function statsTuiles(lab, m) {
+export function statsTuiles(lab, m) {
   const L = [], A = [], B = [];
   for (let i = 0; i < m.length; i += 3) if (m[i]) { L.push(lab[i * 3]); A.push(lab[i * 3 + 1]); B.push(lab[i * 3 + 2]); }
   if (L.length < 50) return null;
@@ -1054,13 +1123,13 @@ function statsTuiles(lab, m) {
   return { c, amas, s: Math.max(5, Math.min(d[Math.floor(d.length * 0.8)], 1.6 * d[d.length >> 1])), sab: Math.max(4, dab[Math.floor(dab.length * 0.8)]), chroma: Math.hypot(c[1], c[2]) };
 }
 // même tuile à l'ombre : la teinte reste, la luminosité baisse (seulement pour une tuile colorée, pas grise)
-const memeTuileOmbre = (lab, i, st) => st.chroma > 12
+export const memeTuileOmbre = (lab, i, st) => st.chroma > 12
   && Math.hypot(lab[i * 3 + 1] - st.c[1], lab[i * 3 + 2] - st.c[2]) < 1.2 * st.sab
   && lab[i * 3] > st.c[0] * 0.35 && lab[i * 3] < st.c[0] * 1.15;
 // Ombre portée (cheminée, arbre) sur des tuiles rouges : bien plus sombre, mais encore un peu rouge
-const ombrePortee = (lab, i, st) => st.c[1] > 10 && lab[i * 3] < 0.65 * st.c[0] && lab[i * 3 + 1] > Math.max(3, 0.15 * st.c[1]) && lab[i * 3 + 2] > -8;
+export const ombrePortee = (lab, i, st) => st.c[1] > 10 && lab[i * 3] < 0.65 * st.c[0] && lab[i * 3 + 1] > Math.max(3, 0.15 * st.c[1]) && lab[i * 3 + 2] > -8;
 const dist1 = (lab, i, c, s) => Math.hypot((lab[i * 3] - c[0]) * 0.7, lab[i * 3 + 1] - c[1], lab[i * 3 + 2] - c[2]) / s;
-const distTuile = (lab, i, st) => (st.amas ? Math.min(dist1(lab, i, st.amas[0].c, st.amas[0].s), dist1(lab, i, st.amas[1].c, st.amas[1].s)) : dist1(lab, i, st.c, st.s));
+export const distTuile = (lab, i, st) => (st.amas ? Math.min(dist1(lab, i, st.amas[0].c, st.amas[0].s), dist1(lab, i, st.amas[1].c, st.amas[1].s)) : dist1(lab, i, st.c, st.s));
 
 // Zones connexes d'un masque binaire : [{ pixels, cx, cy }]
 function zones(m, W, H, min) {
@@ -1704,6 +1773,18 @@ function regrouperChantier(faces, gardees, lab, W, H, ev, basToit) {
       const bord = [];
       for (let i = W; i < N - W; i++) if (!union[i] && estLiteau(lab, i) && lab[i * 3 + 2] > 26 && (union[i - 1] || union[i + 1] || union[i - W] || union[i + W])) bord.push(i);
       for (const i of bord) { union[i] = 1; garde[i] = 0; cible.masque[i] = 1; }
+    }
+    // bande mince et détachée sous la gouttière (dessous de toit, corniche au soleil) : ce n'est pas le versant
+    {
+      const zs = zones(union, W, H, 1).sort((p, q) => q.pixels.length - p.pixels.length), haut = Math.round(H * 0.03), grande = new Uint8Array(N);
+      if (zs.length > 1) for (const i of zs[0].pixels) grande[i] = 1;
+      for (const z of zs.slice(1)) {
+        if (z.pixels.length > 0.08 * zs[0].pixels.length) continue;
+        const dessus = new Map(); for (const i of z.pixels) { const x = i % W, y = (i / W) | 0; if (!dessus.has(x) || dessus.get(x) > y) dessus.set(x, y); }
+        const epais = z.pixels.length / dessus.size; let sous = 0;
+        for (const [x, y] of dessus) for (let j = 1; j <= haut && y >= j; j++) if (grande[(y - j) * W + x]) { sous++; break; }
+        if (dessus.size > 6 * epais && sous > 0.7 * dessus.size) for (const i of z.pixels) { union[i] = 0; garde[i] = 1; for (const k of membres) gardees[k].masque[i] = 0; }
+      }
     }
     for (const k of membres) gardees[k].aire = aire(gardees[k].masque);
     gr.coins = coinsVersant(union, W, H);

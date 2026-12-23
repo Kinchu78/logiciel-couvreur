@@ -15,6 +15,7 @@ const [,, fichier, sortie] = process.argv;
     if (filtre && !filtre.includes(sc.nom)) continue;
     const r = await p.evaluate(async (s) => { const r = await window.lancer(s); delete r.facesAuto; return r; }, sc);
     for (const k of ['avant', 'auto', 'toutes', 'faces', 'apres', 'rangs', 'complet', 'pose']) if (r[k]) fs.writeFileSync(`${sortie}/${sc.nom}_${k}.jpg`, Buffer.from(r[k].split(',')[1], 'base64'));
+    for (const [id, u] of Object.entries(r.rendus || {})) fs.writeFileSync(`${sortie}/${sc.nom}_${id}.jpg`, Buffer.from(u.split(',')[1], 'base64'));
     console.log(sc.nom, r.ms + ' ms', r.journal.join(' | '));
     if (r.facesDbg) { fs.writeFileSync(`${sortie}/${sc.nom}_faces.json`, JSON.stringify(r.facesDbg)); }
     if (r.mesures) { fs.writeFileSync(`${sortie}/${sc.nom}_mesures.json`, JSON.stringify(r.mesures)); }

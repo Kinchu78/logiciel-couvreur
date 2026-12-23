@@ -1,20 +1,32 @@
 // Hors ligne : l'appli et les textures sont gardées sur le téléphone après la première visite.
-const VERSION = 'avantoit-v14';
+const VERSION = 'avantoit-v15';
+// modèles d'image (40 Mo) : gardés d'une version à l'autre, jamais retéléchargés. Changer ce nom si un modèle change.
+const MODELES = 'avantoit-modeles-1';
+const lourd = (u) => /\/(modele|vendor\/ort)\//.test(u.pathname);
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll([
     './', 'index.html', 'css/style.css', 'js/main.js', 'js/catalog.js', 'js/catalogue-wb.js', 'js/calc.js', 'js/geom.js',
-    'js/render.js', 'js/toit3d.js', 'js/vue3d.js', 'js/echelle.js', 'vendor/three/three.min.js', 'js/store.js', 'js/export.js', 'manifest.webmanifest',
+    'js/render.js', 'js/toit3d.js', 'js/vue3d.js', 'js/echelle.js', 'js/detection.js', 'js/detection-worker.js',
+    'js/versants.js', 'js/pans.js', 'js/tuile-neuve.js', 'js/pinceau.js', 'vendor/three/three.min.js', 'js/store.js', 'js/export.js', 'manifest.webmanifest',
     'img/logo-entete.svg', 'img/avantoit_logo_couleur.svg', 'img/avantoit_icone_couleur.svg',
   ])));
   self.skipWaiting();
 });
 self.addEventListener('activate', (e) => {
-  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION).map((k) => caches.delete(k)))));
+  e.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== VERSION && k !== MODELES).map((k) => caches.delete(k)))));
   self.clients.claim();
 });
 // réseau d'abord (pour recevoir les mises à jour), cache si pas de réseau
 self.addEventListener('fetch', (e) => {
-  if (e.request.method !== 'GET' || new URL(e.request.url).origin !== location.origin) return;
+  const url = new URL(e.request.url);
+  if (e.request.method !== 'GET' || url.origin !== location.origin) return;
+  if (lourd(url)) {
+    e.respondWith(caches.open(MODELES).then(async (c) => {
+      const garde = await c.match(e.request, { ignoreSearch: true }); if (garde) return garde;
+      const r = await fetch(e.request); if (r.ok) c.put(e.request, r.clone()).catch(() => {}); return r;
+    }));
+    return;
+  }
   e.respondWith(
     fetch(e.request).then((r) => {
       if (r.ok) { const copie = r.clone(); caches.open(VERSION).then((c) => c.put(e.request, copie)); }

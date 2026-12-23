@@ -5,11 +5,11 @@ Appli web pour téléphone, sans compte et sans serveur : tout tourne dans le na
 1. **Photo** du toit (appareil photo ou galerie).
 2. **Pans** : le couvreur place les coins de chaque pan (rectangle, trapèze ou croupe), saisit largeur et rampant, et entoure les zones à garder (lucarnes, cheminées).
 3. **Tuile** : choix du coloris, rendu avant/après avec un curseur. Deux modes, pas d'IA générative :
-   - « Relief du toit actuel » (par défaut) : on garde le dessin des tuiles et la lumière de la photo, et on change la couleur
-     par celle, unie, du coloris choisi. La lumière d'un pan est très lissée (seulement les grands dégradés), pour ne pas
-     garder les coulures et la mousse de l'ancien toit. C'est le plus réaliste quand la nouvelle tuile a une forme proche de l'ancienne.
-   - « Nouvelle forme de tuile » : la vraie tuile (motif tiré de la photo fabricant) est posée à l'échelle par homographie,
-     avec la lumière de la photo d'origine.
+   - « Tuiles neuves » (par défaut) : toutes les tuiles de chaque versant sont remplacées par la tuile choisie, dessinée en
+     relief rang par rang, à la bonne taille et dans la perspective de la photo, avec les faîtières, arêtiers et noues.
+     Seule la lumière très lissée du toit d'origine (soleil, versant à l'ombre) est reportée. Une seule teinte par toit.
+   - « Changer la couleur » : les tuiles en place restent, seule leur couleur change.
+   - « Corriger au doigt » : recouvrir un bout oublié ou enlever un endroit recouvert en trop, avec annulation.
 4. **Métré** : rangées, tuiles, accessoires, liteaux, contre-liteaux, chevrons, écran. Code classique (`js/calc.js`). Valeurs des fiches Terreal et Koramic (`js/catalog.js`), toutes modifiables dans l'appli.
 5. **Export** : PDF (photos avant/après + liste), CSV (séparateur `;`, pour tableur et Invoice Simple), copie de la liste.
 
@@ -22,7 +22,11 @@ cd app && python3 -m http.server 8080
 
 ## Fichiers
 
-- `js/render.js` : rendu (pose des tuiles, mipmaps, report de lumière)
+- `js/render.js` : rendu (pose des tuiles neuves, lumière d'origine, réglages)
+- `js/tuile-neuve.js` : dessin des tuiles en relief (plate, écaille, à onde, à côtes, losangée), faîtières et noues
+- `js/versants.js` : versants du toit (pente, orientation, sens des rangs, bords droits)
+- `js/pans.js` : des faces trouvées aux pans du chantier, et leur géométrie de pose
+- `js/pinceau.js` : retouche au doigt
 - `js/geom.js` : homographies
 - `js/calc.js` : calcul des quantités
 - `js/catalog.js` : catalogue et règles par défaut
@@ -99,3 +103,17 @@ cd app && python3 -m http.server 8080
 - Lucarnes, Velux et panneaux solaires sont répartis tout seuls sur la place libre (devant d'abord) : le dessin montre combien il y en a, pas leur place exacte. Cheminées, Velux et panneaux ne changent pas les quantités.
 - `js/vue3d.js` : la maison dessinée avec three.js. Tuiles posées rang par rang avec la texture du coloris, faîtières, rives, noues et gouttières en zinc, murs, ombres. L'ombre est calculée une seule fois par changement, pour ménager le téléphone.
 - three.js (licence MIT) réduit aux pièces utiles dans `vendor/three/three.min.js` (liste et commande : `outils/three/entree.js`), chargé seulement à l’ouverture du Métré.
+
+### Un versant = une face, avec sa pente
+
+- `modele/profondeur/` : Depth Anything V2 Small (licence Apache 2.0, version ONNX quantifiée onnx-community/depth-anything-v2-small
+  sur Hugging Face, 27 Mo) donne la profondeur de la partie de la photo autour du toit. Elle tourne aussi sur le téléphone.
+- `analyserVersants` et `toitParVersants` : chaque versant est un plan ; il est recouvert jusqu'à ses bords, sauf ce qui n'est pas dans
+  son plan ou n'a pas la couleur des tuiles (souches, joues de lucarne, panneaux, fenêtres de toit).
+- `reperesVersants` : la direction des rangs et la perspective viennent du dessin des tuiles en place et des bords du toit ; la
+  focale et la verticale sont communes à tous les versants. `calerBords`, `finirCiel`, `finirRestes`, `finirLisere` : bords droits,
+  sans reste d'anciennes tuiles.
+- `echelleVersants` (`js/echelle.js`) : taille des tuiles en place dans chaque plan redressé, donc taille des tuiles neuves.
+  Si le couvreur saisit une mesure, elle met tout le toit à l'échelle.
+- Un toit en chantier (liteaux à nu) garde son propre calcul ; un plan mal deviné revient aux coins de la face.
+- `sw.js` garde les modèles dans un cache à part (`MODELES`), pour ne pas les retélécharger à chaque version.
