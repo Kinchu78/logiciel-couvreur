@@ -25,6 +25,54 @@ function hash(str) {
   return h >>> 0;
 }
 
+// Une seule teinte par toit (choix de Gabriel) : la photo fabricant mélange des tuiles plus claires, plus grises ou
+// plus rouges ; on ramène chaque tuile à la couleur moyenne en gardant son dessin (ombres, joints, ondes).
+function uneSeuleTeinte(img, meta) {
+  const c = document.createElement('canvas');
+  c.width = img.naturalWidth; c.height = img.naturalHeight;
+  const cx = c.getContext('2d', { willReadFrequently: true });
+  cx.drawImage(img, 0, 0);
+  const W = c.width, im = cx.getImageData(0, 0, W, c.height), d = im.data;
+  const plate = (meta.mode || 'plate') === 'plate';
+  // couleur moyenne de chaque colonne de chaque rang
+  const rangs = meta.rows.map((row) => {
+    const y0 = Math.max(0, Math.round(row.y0)), y1 = Math.min(c.height, Math.round(row.y1));
+    const col = new Float64Array(W * 3);
+    for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) for (let k = 0; k < 3; k++) col[x * 3 + k] += d[(y * W + x) * 4 + k] / (y1 - y0);
+    return { y0, y1, col, j: row.joints };
+  });
+  const moy = [0, 0, 0];
+  let n = 0;
+  for (const { col, j } of rangs) for (let x = Math.max(0, Math.round(j[0])); x < Math.min(W, j[j.length - 1]); x++) { n++; for (let k = 0; k < 3; k++) moy[k] += col[x * 3 + k]; }
+  if (!n) return img;
+  for (let k = 0; k < 3; k++) moy[k] /= n;
+  for (const { y0, y1, col, j } of rangs) {
+    const gain = new Float64Array(W * 3).fill(1);
+    const poser = (a, b, xa, xb) => {
+      // moyenne sur [a, b[, appliquée aux colonnes [xa, xb[
+      for (let k = 0; k < 3; k++) {
+        let m = 0;
+        for (let x = a; x < b; x++) m += col[x * 3 + k];
+        const g = Math.min(2.2, Math.max(0.45, moy[k] / (m / (b - a) || 1)));
+        for (let x = xa; x < xb; x++) gain[x * 3 + k] = g;
+      }
+    };
+    if (plate) {
+      // joints pas toujours tous repérés : moyenne glissante d'environ une demi-tuile
+      const r = Math.max(2, Math.round(meta.tileW * 0.25));
+      for (let x = 0; x < W; x++) poser(Math.max(0, x - r), Math.min(W, x + r + 1), x, x + 1);
+    } else {
+      for (let i = 0; i + 1 < j.length; i++) {
+        const a = Math.max(0, Math.round(j[i])), b = Math.min(W, Math.round(j[i + 1]));
+        if (b > a) poser(a, b, a, b);
+      }
+    }
+    for (let y = y0; y < y1; y++) for (let x = 0; x < W; x++) for (let k = 0; k < 3; k++) d[(y * W + x) * 4 + k] *= gain[x * 3 + k];
+  }
+  cx.putImageData(im, 0, 0);
+  return c;
+}
+
 const texCache = new Map();
 export async function chargerTexture(id, base = 'textures/') {
   if (texCache.has(id)) return texCache.get(id);
@@ -42,7 +90,7 @@ export async function chargerTexture(id, base = 'textures/') {
     for (let i = 0; i < d.length; i += 4) { r += d[i]; g += d[i + 1]; b += d[i + 2]; }
     const n = d.length / 4;
     meta.moyenne = [r / n, g / n, b / n];
-    meta.img = img;
+    meta.img = uneSeuleTeinte(img, meta);
     return meta;
   })();
   texCache.set(id, p);
@@ -99,7 +147,7 @@ function construireCouverture(pan, tuile, tex, ppm, seed) {
       ctx.drawImage(tex.img, j[k0], row.y0, segW, row.y1 - row.y0, x, y0, dw + 0.5, pu + 0.5);
       // chaque tuile un peu différente (cuisson, patine) : sans ça, le toit a l'air imprimé
       for (let k = k0; k < k1; k++) {
-        const t = (rand() - 0.5) * 0.16;
+        const t = (rand() - 0.5) * 0.08;
         ctx.fillStyle = t < 0 ? `rgba(0,0,0,${-t})` : `rgba(255,240,225,${t * 0.6})`;
         ctx.fillRect(x + (j[k] - j[k0]) * sx, y0, (j[k + 1] - j[k]) * sx + 0.5, pu + 0.5);
       }
@@ -109,9 +157,12 @@ function construireCouverture(pan, tuile, tex, ppm, seed) {
   // relief : le nez de chaque rang fait de l'ombre sur le rang du dessous, et accroche la lumière
   for (let r = -nBas; r < nHaut; r++) {
     const yNez = yEgout - r * pu;
-    const hO = Math.max(2, pu * 0.22);
+    // tuile plate : rangs fins, vus de loin surtout par cette ombre ; plus marquée, sinon les rangs se perdent
+    // dans les nuances d'une tuile à l'autre
+    const plate = mode === 'plate';
+    const hO = Math.max(2, pu * (plate ? 0.3 : 0.22));
     const ombre = ctx.createLinearGradient(0, yNez, 0, yNez + hO);
-    ombre.addColorStop(0, 'rgba(0,0,0,0.5)'); ombre.addColorStop(0.35, 'rgba(0,0,0,0.22)'); ombre.addColorStop(1, 'rgba(0,0,0,0)');
+    ombre.addColorStop(0, `rgba(0,0,0,${plate ? 0.65 : 0.5})`); ombre.addColorStop(0.35, `rgba(0,0,0,${plate ? 0.34 : 0.22})`); ombre.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.fillStyle = ombre;
     ctx.fillRect(0, yNez, W, hO);
     const hL = Math.max(1, pu * 0.07);
@@ -211,6 +262,84 @@ function mediane(arr) {
   return s[s.length >> 1];
 }
 
+// Petits toits des lucarnes d'un versant en chantier : chaque petit pan a ses rangs parallèles à sa propre corniche,
+// avec des arêtiers et une noue, sinon les rangs du grand versant passent tout droit et la lucarne disparaît.
+function dessinerLucarnes(pans, tuile, tex, colorisId, couleur, alpha, W, H) {
+  const vus = new Set();
+  for (const { plan } of pans) {
+    if (!plan || !plan.lucarnes || !plan.lucarnes.length || !(plan.largeurBas > 0) || vus.has(plan.id)) continue;
+    vus.add(plan.id);
+    const Hm = transformPan(plan, 0), Hinv = Hm && inverse(Hm);
+    if (!Hinv) continue;
+    const dist = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+    for (const [n, l] of plan.lucarnes.entries()) {
+      const av = l.faces[0], [A, D, G] = av.coins;
+      // échelle prise sur le grand versant à cet endroit (la lucarne est à peine plus près)
+      const milieu = [(D[0] + G[0]) / 2, (D[1] + G[1]) / 2];
+      const m = appliquer(Hinv, ...milieu), pxX = dist(appliquer(Hm, m[0] + 0.5, m[1]), appliquer(Hm, m[0] - 0.5, m[1])), pxY = dist(appliquer(Hm, m[0], m[1] + 0.5), appliquer(Hm, m[0], m[1] - 0.5));
+      const corde = G[1] + (D[1] - G[1]) * (A[0] - G[0]) / (D[0] - G[0]);
+      // en croupe, tous les petits pans montent à la même hauteur : même nombre de rangs partout
+      const rampant = Math.max(0.4, (corde - A[1]) / pxY);
+      const x0 = Math.max(0, Math.floor(Math.min(...l.faces.flatMap((f) => f.coins.map((c) => c[0])))) - 6), x1 = Math.min(W, Math.ceil(Math.max(...l.faces.flatMap((f) => f.coins.map((c) => c[0])))) + 6);
+      const y0 = Math.max(0, Math.floor(A[1]) - 6), y1 = Math.min(H, Math.ceil(Math.max(...l.faces.flatMap((f) => f.coins.map((c) => c[1])))) + 6);
+      const w = x1 - x0, h = y1 - y0;
+      if (w < 8 || h < 8) continue;
+      const poser = (cv) => {
+        const d = cv.getContext('2d').getImageData(0, 0, w, h).data;
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const a = d[(y * w + x) * 4 + 3] / 255, i = (y + y0) * W + x + x0;
+          if (a <= 0 || alpha[i] <= 0) continue;
+          for (let k = 0; k < 3; k++) couleur[i * 3 + k] += (d[(y * w + x) * 4 + k] - couleur[i * 3 + k]) * a;
+        }
+      };
+      const toile = () => { const c = document.createElement('canvas'); c.width = w; c.height = h; return c; };
+      for (const [k, f] of l.faces.entries()) {
+        const [S, d, g] = f.coins;
+        const pan = { id: `${plan.id}-l${n}-${k}`, forme: 'triangle', coins: f.coins, faitage: false, rampant,
+          largeurBas: Math.max(0.6, f.cote === 'avant' ? dist(d, g) / pxX : dist(d, g) / pxY) };
+        const T = transformPan(pan, MARGE), Ti = T && inverse(T);
+        if (!Ti) continue;
+        const ppm = Math.min(400, Math.max(60, densiteMax(T, pan) * 1.2));
+        const niveaux = pyramide(construireCouverture(pan, tuile, tex, ppm, hash(`${pan.id}|${colorisId}`)));
+        const c = toile(), cx = c.getContext('2d'), im = cx.createImageData(w, h), e = new Float32Array(3), s = new Float32Array(3);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          // 4 sous-pixels : les petits pans sont très écrasés par la perspective
+          e[0] = e[1] = e[2] = 0;
+          for (let q = 0; q < 4; q++) {
+            const p = appliquer(Ti, x + x0 + 0.25 + 0.5 * (q & 1), y + y0 + 0.25 + 0.5 * (q >> 1));
+            const niv = Math.min(niveaux.length - 1, Math.max(0, Math.round(Math.log2(ppm * Math.hypot(Ti[0], Ti[3]) * 0.6 + 1e-6))));
+            echantillon(niveaux[niv], (p[0] * ppm) / 2 ** niv, (p[1] * ppm) / 2 ** niv, s, 0);
+            for (let b = 0; b < 3; b++) e[b] += s[b] / 4;
+          }
+          const o = (y * w + x) * 4;
+          for (let b = 0; b < 3; b++) im.data[o + b] = e[b] * (f.lumiere || 1) * (f.cote === 'joue' ? 0.92 : 1.04);
+          im.data[o + 3] = 255;
+        }
+        cx.putImageData(im, 0, 0);
+        cx.globalCompositeOperation = 'destination-in';
+        cx.beginPath(); cx.moveTo(S[0] - x0, S[1] - y0); cx.lineTo(d[0] - x0, d[1] - y0); cx.lineTo(g[0] - x0, g[1] - y0); cx.closePath(); cx.fill();
+        poser(c);
+      }
+      // noue (joint creux avec le grand versant), puis arêtiers
+      const c = toile(), cx = c.getContext('2d');
+      cx.lineCap = 'round';
+      const trait = (p, q, ep, col, dy = 0) => { cx.strokeStyle = col; cx.lineWidth = ep; cx.beginPath(); cx.moveTo(p[0] - x0, p[1] - y0 + dy); cx.lineTo(q[0] - x0, q[1] - y0 + dy); cx.stroke(); };
+      const ep = Math.max(2.2, 0.16 * pxY);
+      for (const f of l.faces) if (f.cote === 'joue') {
+        const bas = f.coins[1][1] > f.coins[2][1] ? f.coins[1] : f.coins[2];
+        trait(A, bas, Math.max(1.6, ep * 0.6), 'rgba(25,18,15,0.6)');
+      }
+      const [r, g, b] = tex.moyenne;
+      for (const [p, q] of l.aretes) {
+        trait(p, q, ep + 1.2, 'rgba(20,14,12,0.45)', 0.8);
+        trait(p, q, ep, `rgb(${r * 0.86 | 0},${g * 0.86 | 0},${b * 0.86 | 0})`);
+        trait(p, q, ep * 0.35, `rgba(${Math.min(255, r * 1.15) | 0},${Math.min(255, g * 1.15) | 0},${Math.min(255, b * 1.15) | 0},0.8)`, -ep * 0.2);
+      }
+      poser(c);
+    }
+  }
+}
+
 // Prépare les calques du rendu (lent) ; composer() applique ensuite les réglages (rapide).
 // photo : canvas de la photo ; pans : pans avec coins, dimensions, exclusions ; tuile : réglages de la tuile
 export async function preparerRendu(photo, pans, tuile, colorisId) {
@@ -224,7 +353,7 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   const panIdx = new Int16Array(W * H).fill(-1);
   // toit en chantier (liteaux à nu) : la nouvelle tuile y est toujours dessinée rang par rang
   const chantier = new Uint8Array(W * H);
-  const echant = new Float32Array(3), echant2 = new Float32Array(3);
+  const echant = new Float32Array(3), echant2 = new Float32Array(3), echant3 = new Float32Array(3);
   const couvertures = new Map();
 
   for (let p = 0; p < pans.length; p++) {
@@ -291,20 +420,32 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
         const z2 = Z * Z;
         const dux = ((h[0] * Z - X * h[6]) / z2) * ppm, duy = ((h[1] * Z - X * h[7]) / z2) * ppm;
         const dvx = ((h[3] * Z - Y * h[6]) / z2) * ppm, dvy = ((h[4] * Z - Y * h[7]) / z2) * ppm;
-        const emprise = Math.max(Math.hypot(dux, dvx), Math.hypot(duy, dvy));
-        let lod = Math.log2(Math.max(emprise, 1));
-        lod = Math.min(lod, niveaux.length - 1);
+        // filtrage anisotrope : le toit vu d'en bas écrase les rangs dans un sens ; un seul niveau de la pyramide
+        // choisi sur la plus grande emprise noyait les rangs fins (tuile plate) dans le flou. On prend le niveau
+        // de la petite emprise et plusieurs échantillons le long de la grande.
+        const ex = Math.hypot(dux, dvx), ey = Math.hypot(duy, dvy);
+        const eMax = Math.max(ex, ey), eMin = Math.min(ex, ey);
+        const nEch = Math.min(4, Math.max(1, Math.round(eMax / Math.max(eMin, 1))));
+        let lod = Math.log2(Math.max(eMax / nEch, 1)) - 0.3;
+        lod = Math.min(Math.max(lod, 0), niveaux.length - 1);
         const l0 = Math.floor(lod), f = lod - l0;
         const s0 = 2 ** l0;
-        echantillon(niveaux[l0], u / s0, v / s0, echant, 0);
-        if (f > 0.01 && l0 + 1 < niveaux.length) {
-          const s1 = s0 * 2;
-          echantillon(niveaux[l0 + 1], u / s1, v / s1, echant2, 0);
-          for (let c = 0; c < 3; c++) echant[c] += (echant2[c] - echant[c]) * f;
+        const [au, av] = ex >= ey ? [dux, dvx] : [duy, dvy];
+        echant[0] = echant[1] = echant[2] = 0;
+        for (let k = 0; k < nEch; k++) {
+          const t = nEch > 1 ? (k + 0.5) / nEch - 0.5 : 0;
+          const uk = u + au * t, vk = v + av * t;
+          echantillon(niveaux[l0], uk / s0, vk / s0, echant3, 0);
+          if (f > 0.01 && l0 + 1 < niveaux.length) {
+            const s1 = s0 * 2;
+            echantillon(niveaux[l0 + 1], uk / s1, vk / s1, echant2, 0);
+            for (let c = 0; c < 3; c++) echant3[c] += (echant2[c] - echant3[c]) * f;
+          }
+          for (let c = 0; c < 3; c++) echant[c] += echant3[c] / nEch;
         }
         const o = i * 3;
         couleur[o] = echant[0]; couleur[o + 1] = echant[1]; couleur[o + 2] = echant[2];
-        const lf = Math.min(l0 + 3, niveaux.length - 1), sf = 2 ** lf;
+        const lf = Math.min(Math.floor(Math.log2(Math.max(eMax, 1))) + 3, niveaux.length - 1), sf = 2 ** lf;
         echantillon(niveaux[lf], u / sf, v / sf, echant2, 0);
         couleurFlou[o] = echant2[0]; couleurFlou[o + 1] = echant2[1]; couleurFlou[o + 2] = echant2[2];
         alpha[i] = Math.max(alpha[i] * (1 - a), a);
@@ -313,6 +454,8 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
       }
     }
   }
+
+  dessinerLucarnes(pans, tuile, tex, colorisId, couleur, alpha, W, H);
 
   // lumière : luminance basse fréquence de la photo d'origine, pan par pan
   const L = new Float32Array(W * H);

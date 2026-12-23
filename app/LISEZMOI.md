@@ -64,6 +64,11 @@ cd app && python3 -m http.server 8080
   et le versant reçoit un seul repère (faîtage et égout ajustés, côtés verticaux, taille estimée sur tout le versant).
   Au rendu, ces faces ont toujours la nouvelle tuile dessinée rang par rang (`pan.plan` pour le repère commun),
   avec une lumière uniforme : la luminosité de la photo y est celle des liteaux, pas celle d'un toit.
+  - `lucarnesDuVersant` : corniche (bande sombre), sommet (deux arêtes claires), contour de la lucarne remis au propre ;
+    `dessinerLucarnes` (render.js) pose les tuiles de chaque petit pan parallèles à sa corniche, avec arêtiers et noue ;
+  - `rognerDebord` : le contour ne déborde plus sur l'arbre ou le ciel derrière un arêtier.
+- Une seule teinte par toit (`uneSeuleTeinte` dans `render.js`) : chaque tuile de la photo fabricant est ramenée à la
+  couleur moyenne du coloris, en gardant ses ombres et ses joints. Filtrage anisotrope pour garder les rangs fins nets.
 
 ## Grand catalogue de tuiles
 

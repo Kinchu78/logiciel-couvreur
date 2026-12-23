@@ -1119,6 +1119,8 @@ function regrouperChantier(faces, gardees, lab, W, H, ev, basToit) {
       for (const z of zones(vide, W, H, 1)) if (z.pixels.length < N * 0.0003) for (const i of z.pixels) { cible.masque[i] = 1; union[i] = 1; }
       if (globalThis.DEBUG_AFFINAGE) console.error('chantier liteaux ajoutés', n);
     }
+    // petits toits des lucarnes
+    gr.lucarnes = lucarnesDuVersant({ garde, union, cible, membres: membres.map((k) => gardees[k]), lab, st, W, H, ev });
     // bout des liteaux en escalier le long d'un arêtier ou d'une rive : une fois couvert, le bord est droit.
     // Fermeture par un disque : les encoches (ciel, arbre derrière, bout de liteau) sont comblées ; une lucarne reste.
     {
@@ -1141,12 +1143,230 @@ function regrouperChantier(faces, gardees, lab, W, H, ev, basToit) {
       }
       if (globalThis.DEBUG_AFFINAGE) console.error('chantier encoches comblées', n);
     }
+    rognerDebord({ garde, union, membres: membres.map((k) => gardees[k]), lucarnes: gr.lucarnes, lab, st, W, H });
+    // derniers bouts de liteaux d'un ou deux pixels au bord (le long d'une lucarne, d'un arêtier)
+    for (let t = 0; t < 2; t++) {
+      const bord = [];
+      for (let i = W; i < N - W; i++) if (!union[i] && estLiteau(lab, i) && lab[i * 3 + 2] > 26 && (union[i - 1] || union[i + 1] || union[i - W] || union[i + W])) bord.push(i);
+      for (const i of bord) { union[i] = 1; garde[i] = 0; cible.masque[i] = 1; }
+    }
     for (const k of membres) gardees[k].aire = aire(gardees[k].masque);
     gr.coins = coinsVersant(union, W, H);
     for (const k of membres) { gardees[k].chantier = true; gardees[k].plan = g; }
     if (globalThis.DEBUG_AFFINAGE) console.error('versant en chantier', g, 'faces', membres.join(','));
   }
-  faces.plans = groupes.map((g) => ({ masque: g.union, coins: g.coins, membres: g.membres.map((k) => gardees[k]) }));
+  faces.plans = groupes.map((g) => ({ masque: g.union, coins: g.coins, lucarnes: g.lucarnes, membres: g.membres.map((k) => gardees[k]) }));
+}
+
+// Bois frais, au soleil ou à l'ombre : bien plus jaune que l'enduit à luminosité égale
+const estLiteau = (lab, i) => lab[i * 3 + 2] > 14 && lab[i * 3 + 2] > 0.45 * lab[i * 3];
+// Tuile en place ou liteau (y compris liteau à l'ombre), par opposition à l'enduit, au zinc et aux arbres
+const boisOuTuile = (lab, i, st) => (lab[i * 3 + 1] > 6 && distTuile(lab, i, st) < 1.6)
+  || estLiteau(lab, i);
+
+// Enveloppe convexe de points [x, y], dans le sens horaire à l'écran
+function enveloppe(pts) {
+  const t = [...pts].sort((p, q) => p[0] - q[0] || p[1] - q[1]);
+  const croix = (o, a, b) => (a[0] - o[0]) * (b[1] - o[1]) - (a[1] - o[1]) * (b[0] - o[0]);
+  const demi = (l) => { const h = []; for (const p of l) { while (h.length >= 2 && croix(h[h.length - 2], h[h.length - 1], p) <= 0) h.pop(); h.push(p); } h.pop(); return h; };
+  return demi(t).concat(demi(t.reverse()));
+}
+// Pixels dont le centre est dans un polygone
+function remplirPolygone(poly, W, H, f) {
+  const y0 = Math.max(0, Math.floor(Math.min(...poly.map((p) => p[1])))), y1 = Math.min(H - 1, Math.ceil(Math.max(...poly.map((p) => p[1]))));
+  for (let y = y0; y <= y1; y++) {
+    const xs = [];
+    for (let k = 0; k < poly.length; k++) {
+      const [ax, ay] = poly[k], [bx, by] = poly[(k + 1) % poly.length];
+      if ((ay <= y) !== (by <= y)) xs.push(ax + (y - ay) * (bx - ax) / (by - ay));
+    }
+    xs.sort((a, b) => a - b);
+    for (let k = 0; k + 1 < xs.length; k += 2) for (let x = Math.max(0, Math.ceil(xs[k])); x <= Math.min(W - 1, xs[k + 1]); x++) f(y * W + x);
+  }
+}
+
+// Lucarnes à petit toit en croupe, sur un versant en chantier. La corniche (bande sombre au-dessus de l'enduit) donne
+// l'égout du petit toit ; son sommet est là où deux arêtes claires (bois d'arêtier) partent vers les bouts de la
+// corniche. Rend [{ faces: [{ coins: [sommet, bas droit, bas gauche], cote }], aretes: [[p, q]] }] ; le contour de la
+// lucarne est aussi remis au propre (corniche et appui compris). Sans corniche ni arêtes nettes, rien ne change.
+function lucarnesDuVersant({ garde, union, cible, membres, lab, st, W, H, ev }) {
+  const N = W * H, T = Math.max(W, H), res = [];
+  const Lf = new Float32Array(N), Af = new Float32Array(N); // lissés 3 × 3 : luminosité ; clarté + jaune (arêtier en bois)
+  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+    let v = 0;
+    let j = 0;
+    for (let b = -1; b <= 1; b++) for (let a = -1; a <= 1; a++) { const o = ((y + b) * W + x + a) * 3; v += lab[o]; j += lab[o + 2]; }
+    Lf[y * W + x] = v / 9; Af[y * W + x] = (v + j) / 9;
+  }
+  for (const z of zones(garde, W, H, N * 0.002)) {
+    let x0 = W, x1 = 0, y0 = H, y1 = 0;
+    const trou = new Uint8Array(N);
+    for (const i of z.pixels) { trou[i] = 1; const x = i % W, y = (i / W) | 0; x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+    const large = x1 - x0;
+    if (large < W * 0.04 || y1 - y0 > 3 * large) continue;
+    // 1. corniche : bande très sombre qui touche le haut du trou et court sur presque toute sa largeur
+    const pres = dilater(trou, W, H, Math.max(4, Math.round(T * 0.01)));
+    const sombre = new Uint8Array(N);
+    for (let i = 0; i < N; i++) if (pres[i] && Lf[i] < 24) sombre[i] = 1;
+    let corniche = null;
+    for (const c of zones(sombre, W, H, 30)) {
+      let a = W, b = 0, bas = 0, haut = H;
+      for (const i of c.pixels) { const x = i % W, y = (i / W) | 0; a = Math.min(a, x); b = Math.max(b, x); haut = Math.min(haut, y); bas = Math.max(bas, y); }
+      if (b - a < large * 0.7 || haut > y0 + 0.2 * (y1 - y0) || c.pixels.length > 0.25 * (b - a) * (bas - haut + 1) + 0.12 * large * large) continue;
+      if (!corniche || c.pixels.length > corniche.pixels.length) corniche = { ...c, a, b };
+    }
+    if (!corniche) continue;
+    const dessus = enveloppe(corniche.pixels.map((i) => [i % W, (i / W) | 0]));
+    const G = dessus.reduce((p, q) => (q[0] < p[0] ? q : p)), D = dessus.reduce((p, q) => (q[0] > p[0] || (q[0] === p[0] && q[1] < p[1]) ? q : p));
+    // coin de la corniche (avant / joue) : point le plus au-dessus de la corde
+    const ecart = (p) => ((G[1] + (D[1] - G[1]) * (p[0] - G[0]) / (D[0] - G[0])) - p[1]);
+    const C = dessus.reduce((p, q) => (ecart(q) > ecart(p) ? q : p));
+    let B1 = G, B2 = D, L = null, R = null;
+    if (ecart(C) > 0.05 * (D[0] - G[0])) {
+      if (C[0] - G[0] < D[0] - C[0]) { B1 = C; L = G; } else { B2 = C; R = D; }
+    }
+    // la corniche peut retourner vers le bas à l'autre bout : le vrai bout est le plus haut près de l'extrémité
+    if (!R) B2 = dessus.filter((p) => p[0] > D[0] - 0.05 * large).reduce((p, q) => (q[1] < p[1] ? q : p));
+    if (!L) B1 = dessus.filter((p) => p[0] < G[0] + 0.05 * large).reduce((p, q) => (q[1] < p[1] ? q : p));
+
+    // 2. sommet du petit toit : deux arêtes plus claires que leurs côtés
+    const av = Math.hypot(B2[0] - B1[0], B2[1] - B1[1]);
+    const lire = (x, y) => { const i = Math.round(y) * W + Math.round(x); return i >= 0 && i < N ? Af[i] : 0; };
+    const arete = (A, B) => {
+      const n = Math.hypot(B[0] - A[0], B[1] - A[1]), dx = (B[0] - A[0]) / n, dy = (B[1] - A[1]) / n, e = Math.max(2.5, T * 0.0031);
+      let s = 0, k = 0;
+      for (let t = 3; t < n - 3; t++, k++) {
+        const x = A[0] + dx * t, y = A[1] + dy * t;
+        s += lire(x, y) - 0.5 * (lire(x - dy * e, y + dx * e) + lire(x + dy * e, y - dx * e));
+      }
+      return k ? s / k : 0;
+    };
+    const pas = Math.max(1, T / 1100), corde = (x) => B1[1] + (B2[1] - B1[1]) * (x - B1[0]) / (B2[0] - B1[0]);
+    // hauteur d'un point au-dessus de la droite PQ, en part de la longueur PQ (négative : pan caché derrière la façade)
+    const auDessus = ([P, Q], x, y) => ((Q[0] - P[0]) * (P[1] - y) - (P[0] - x) * (Q[1] - P[1])) / ((Q[0] - P[0]) ** 2 + (Q[1] - P[1]) ** 2);
+    const bout = L ? [L, B1] : R ? [B2, R] : null;
+    const joueVue = bout && Math.abs(bout[1][0] - bout[0][0]) > 0.25 * av; // joue bien visible : son petit pan l'est aussi
+    let sommet = null;
+    // l'arêtier s'arrête un peu au-dessus de la corniche (gouttière) : quelques hauteurs d'arrivée essayées.
+    // Un sommet trop bas donnerait des lignes parallèles aux liteaux, claires elles aussi.
+    for (let x = B1[0] + 0.05 * av; x <= B2[0] - 0.05 * av; x += pas) for (let y = corde(x) - 0.6 * av; y <= corde(x) - 0.17 * av; y += pas) {
+      const i = Math.round(y) * W + Math.round(x);
+      if (i < 0 || !union[i]) continue;
+      // la joue vue de côté a elle aussi un petit pan : le sommet n'est pas dans le prolongement de sa corniche
+      if (bout) {
+        const h = auDessus(bout, x, y);
+        if (Math.abs(h) < 0.15 || (joueVue && h < 0)) continue;
+      }
+      let g = -1e9, d = -1e9;
+      for (const h of [0, 0.03 * av, 0.06 * av, 0.09 * av]) { g = Math.max(g, arete([x, y], [B1[0], B1[1] - h])); d = Math.max(d, arete([x, y], [B2[0], B2[1] - h])); }
+      const v = g + d + 2 * Math.min(g, d);
+      if (!sommet || v > sommet.v) sommet = { v, g, d, p: [x, y] };
+    }
+    if (globalThis.DEBUG_AFFINAGE) console.error('lucarne', 'joue', L || R, 'corniche', B1, B2, 'sommet', sommet && sommet.p.map(Math.round), sommet && [sommet.g, sommet.d].map((v) => v.toFixed(1)));
+    if (!sommet || Math.min(sommet.g, sommet.d) < 5) continue;
+    const A = sommet.p;
+
+    // 3. contour de la lucarne au propre : enduit, vitrage, corniche, appui ; sans les liteaux du tour
+    const corps = new Uint8Array(N), autour = dilater(trou, W, H, Math.max(3, Math.round(T * 0.02)));
+    for (let i = 0; i < N; i++) {
+      if (!autour[i] || ev.ciel[i]) continue;
+      if (trou[i]) corps[i] = 1;
+      else if (union[i] && ((i / W) | 0) > y0 + 0.6 * (y1 - y0) && lab[i * 3] > 30 && Math.hypot(lab[i * 3 + 1], lab[i * 3 + 2]) < 12) corps[i] = 1;
+    }
+    // liteaux et tuiles au bord du trou : ce n'est pas la lucarne
+    const r = Math.max(2, Math.round(T * 0.004));
+    const dedans = distanceChamfer(corps.map((v) => (v ? 0 : 1)), W, H);
+    for (let i = 0; i < N; i++) if (corps[i] && dedans[i] < 4 * r && boisOuTuile(lab, i, st)) corps[i] = 0;
+    for (const i of corniche.pixels) corps[i] = 1;
+    // ouverture : les filaments (joints d'ombre entre deux rangs) tombent
+    const erode = distanceChamfer(corps.map((v) => (v ? 0 : 1)), W, H);
+    const noyau = new Uint8Array(N);
+    for (let i = 0; i < N; i++) noyau[i] = erode[i] > r ? 1 : 0;
+    const gros = zones(noyau, W, H, 1).sort((a, b) => b.pixels.length - a.pixels.length)[0];
+    if (!gros) continue;
+    const coeur = new Uint8Array(N);
+    for (const i of gros.pixels) coeur[i] = 1;
+    const large2 = distanceChamfer(coeur, W, H);
+    const pts = corniche.pixels.map((i) => [i % W, (i / W) | 0]);
+    for (let i = 0; i < N; i++) if (corps[i] && large2[i] <= (((i / W) | 0) > y0 + 0.7 * (y1 - y0) ? T * 0.014 : r)) pts.push([i % W, (i / W) | 0]);
+    const contour = enveloppe(pts);
+    for (const i of z.pixels) garde[i] = 0;
+    // ce que l'ancien trou prenait en trop sur les liteaux est recouvert
+    for (const i of z.pixels) if (boisOuTuile(lab, i, st)) { union[i] = 1; cible.masque[i] = 1; }
+    // creux du contour (sous le retour de la corniche) : les liteaux qu'on y voit sont du toit
+    const plein = new Uint8Array(N), bois = new Uint8Array(N);
+    remplirPolygone(contour, W, H, (i) => { plein[i] = 1; });
+    const m = Math.max(2, Math.round(T * 0.002));
+    for (let i = 0; i < N; i++) if (plein[i] && ev.ciel[i] === 0) {
+      const x = i % W, y = (i / W) | 0;
+      let k = 0, n = 0;
+      for (let b = -m; b <= m; b++) for (let a = -m; a <= m; a++) if (x + a >= 0 && x + a < W && y + b >= 0 && y + b < H) { n++; k += estLiteau(lab, i + a + b * W) ? 1 : 0; }
+      if (k > 0.45 * n) bois[i] = 1;
+    }
+    for (const c of zones(bois, W, H, 12)) if (c.pixels.some((i) => !plein[i - 1] || !plein[i + 1])) for (const i of c.pixels) { plein[i] = 0; union[i] = 1; cible.masque[i] = 1; }
+    // liseré de liteaux d'un ou deux pixels au bord de la lucarne
+    for (let t = 0; t < 2; t++) {
+      const bord = [];
+      for (let i = W; i < N - W; i++) if (plein[i] && estLiteau(lab, i) && (!plein[i - 1] || !plein[i + 1] || !plein[i - W] || !plein[i + W])) bord.push(i);
+      for (const i of bord) { plein[i] = 0; union[i] = 1; cible.masque[i] = 1; }
+    }
+    for (let i = 0; i < N; i++) if (plein[i]) { garde[i] = 1; union[i] = 0; for (const f of membres) f.masque[i] = 0; }
+
+    // 4. pans du petit toit
+    const faces = [{ coins: [A, B2, B1], cote: 'avant' }], aretes = [[A, B1], [A, B2]];
+    if (bout && auDessus(bout, A[0], A[1]) > 0) faces.push({ coins: [A, bout[1], bout[0]], cote: 'joue' });
+    // éclairage de chaque petit pan : ses liteaux comparés à ceux du grand versant autour
+    const clarte = (test) => { const v = []; for (let y = Math.max(0, y0 - large); y < y1; y++) for (let x = Math.max(0, x0 - large); x < Math.min(W, x1 + large); x++) { const i = y * W + x; if (union[i] && estLiteau(lab, i) && lab[i * 3] > 45 && test(i)) v.push(lab[i * 3]); } v.sort((a, b) => a - b); return v.length > 40 ? v[v.length >> 1] : null; };
+    const petit = new Uint8Array(N);
+    faces.forEach((f, k) => remplirPolygone(f.coins, W, H, (i) => { petit[i] = k + 1; }));
+    const ref = clarte((i) => !petit[i]);
+    faces.forEach((f, k) => { const c = ref && clarte((i) => petit[i] === k + 1); f.lumiere = c ? Math.min(1.12, Math.max(0.85, c / ref)) : 1; });
+    for (const f of faces) remplirPolygone(f.coins, W, H, (i) => { if (!garde[i]) { union[i] = 1; cible.masque[i] = 1; } });
+    res.push({ faces, aretes, contour });
+  }
+  return res;
+}
+
+// Le contour du versant déborde parfois sur l'arbre ou le ciel derrière : on retire, depuis le bord, les zones où il
+// n'y a presque ni tuile ni liteau. L'intérieur (échelle, piles, ombres) n'est pas touché.
+function rognerDebord({ garde, union, membres, lucarnes, lab, st, W, H }) {
+  const N = W * H, r = Math.max(2, Math.round(Math.max(W, H) * 0.003));
+  const toit = new Uint8Array(N);
+  for (let i = 0; i < N; i++) toit[i] = boisOuTuile(lab, i, st) ? 1 : 0;
+  for (const l of lucarnes) for (const f of l.faces) remplirPolygone(f.coins, W, H, (i) => { toit[i] = 2; });
+  // part de toit autour de chaque pixel (image intégrale)
+  const S = new Float64Array((W + 1) * (H + 1));
+  for (let y = 0; y < H; y++) { let l = 0; for (let x = 0; x < W; x++) { l += toit[y * W + x] ? 1 : 0; S[(y + 1) * (W + 1) + x + 1] = S[y * (W + 1) + x + 1] + l; } }
+  const part = (x, y) => {
+    const a = Math.max(0, x - r), b = Math.min(W, x + r + 1), c = Math.max(0, y - r), d = Math.min(H, y + r + 1);
+    return (S[d * (W + 1) + b] - S[c * (W + 1) + b] - S[d * (W + 1) + a] + S[c * (W + 1) + a]) / ((b - a) * (d - c));
+  };
+  const pile = [], ote = new Uint8Array(N);
+  const essai = (i) => { if (union[i] && toit[i] !== 2 && part(i % W, (i / W) | 0) < 0.45) { union[i] = 0; pile.push(i); } };
+  for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+    const i = y * W + x;
+    if (union[i] && ((x > 0 && !union[i - 1] && !garde[i - 1]) || (x < W - 1 && !union[i + 1] && !garde[i + 1]) || (y > 0 && !union[i - W] && !garde[i - W]))) essai(i);
+  }
+  let n = 0;
+  while (pile.length) {
+    const i = pile.pop(), x = i % W;
+    n++;
+    ote[i] = 1;
+    for (const f of membres) f.masque[i] = 0;
+    if (x > 0) essai(i - 1); if (x < W - 1) essai(i + 1); if (i >= W) essai(i - W); if (i < N - W) essai(i + W);
+  }
+  // échelle posée sur le toit : elle touche le bas du versant, mais il y a du toit des deux côtés
+  const portee = Math.round(W * 0.05);
+  for (let y = 0; y < H; y++) {
+    let dernier = -1e9;
+    for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      if (!union[i] && !garde[i]) continue;
+      if (x - dernier > 1 && x - dernier <= portee) for (let j = i - (x - dernier) + 1; j < i; j++) if (ote[j]) { union[j] = 1; membres[0].masque[j] = 1; n--; }
+      dernier = x;
+    }
+  }
+  if (globalThis.DEBUG_AFFINAGE) console.error('chantier débord retiré', n);
 }
 
 // Distance (en pixels, approchée 3-4) au pixel le plus proche du masque
