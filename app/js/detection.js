@@ -1,5 +1,6 @@
 import { compterTuiles } from './echelle.js';
 import { analyserVersants, toitParVersants, reperesVersants, calerBords, finirCiel, finirRestes, finirLisere, aretesVersants } from './versants.js';
+import { trierTuiles, ajusterCouleur } from './couleur.js';
 
 // Détection automatique d'une face de toit à partir d'un point touché sur la photo.
 
@@ -597,6 +598,10 @@ async function facesParVersants(photo, faces, carte) {
   finirCiel({ W, H, masques: T.masques, ciel, exclu: T.exclu, ressemble });
   finirRestes({ W, H, masques: T.masques, ciel, exclu: T.exclu, murs: T.murs, ressemble });
   finirLisere({ W, H, masques: T.masques, ciel, lab });
+  // bords au pixel près, d'après les couleurs de cette photo
+  const avant = T.masques.map((m) => Uint8Array.from(m.masque));
+  ajusterCouleur({ W, H, masques: T.masques, tri: trierTuiles({ lab, carte, W, H, cadre }), carte, exclu: T.exclu, ciel, panneaux,
+    tuile: (k) => ressemble(avant[k]), ombre: (k) => ressemble(avant[k], true) });
   const aretes = aretesVersants({ W, H, masques: T.masques, lignes: T.lignes, regle: T.regle, ciel, reperes });
   const cote = coteSoleil(T.masques, reperes, lum);
   const out = [];
