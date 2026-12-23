@@ -1,5 +1,6 @@
 import { MODELES, modele, colorisParId, REGLAGES_DEFAUT, SOUVENT_POSEES } from './catalog.js';
-import { TYPES_TOIT, deduireToit, geometrieToit, penteMini, Vue3D } from './toit3d.js';
+import { TYPES_TOIT, TYPES_LUCARNE, TOIT_DEFAUT, deduireToit, geometrieToit, penteMini } from './toit3d.js';
+import { Vue3D } from './vue3d.js';
 import { calculChantier, calculPan, panValide } from './calc.js';
 import { pointDansPolygone } from './geom.js';
 import { preparerRendu, composer } from './render.js';
@@ -11,6 +12,7 @@ import { estimerDimensions } from './echelle.js';
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const num = (v) => { const n = parseFloat(String(v ?? '').replace(',', '.')); return Number.isFinite(n) ? n : 0; };
+const icone = (n) => `<svg class="ic" aria-hidden="true"><use href="#i-${n}"/></svg>`;
 const fmt = (n) => (n === '' || n == null || Number.isNaN(n) ? '' : String(n).replace('.', ','));
 const COULEURS = ['#f2a33a', '#3aa7f2', '#7ad14b', '#e65bd0', '#f25b5b', '#5be6d0', '#c9b458'];
 const PHOTO_MAX = 1600;
@@ -74,10 +76,12 @@ async function afficherAccueil() {
   $('#aucun-chantier').hidden = liste.length > 0;
   for (const c of liste) {
     const li = document.createElement('li');
-    li.innerHTML = `${c.vignette ? `<img src="${c.vignette}" alt="">` : '<span class="sans-photo"></span>'}
-      <div class="infos"><b></b><span></span></div><button class="suppr" aria-label="Supprimer">🗑</button>`;
+    li.innerHTML = `${c.vignette ? `<img src="${c.vignette}" alt="">` : `<span class="sans-photo">${icone('toit')}</span>`}
+      <div class="infos"><b></b><span></span><span class="tuile"></span></div><button class="suppr" aria-label="Supprimer">${icone('poubelle')}</button>`;
     $('b', li).textContent = c.nom || 'Chantier sans nom';
     $('span', li).textContent = [c.client, new Date(c.modifie || c.cree).toLocaleDateString('fr-FR')].filter(Boolean).join(' · ');
+    const col = colorisParId(c.colorisId);
+    $('.tuile', li).textContent = col ? `${col.modele.nom} ${col.coloris.nom}` : 'Tuile à choisir';
     li.addEventListener('click', (e) => {
       if (e.target.closest('.suppr')) return;
       ouvrirChantier(c.id);
@@ -129,10 +133,19 @@ function majTitre() {
 }
 
 // ---------- étapes ----------
+// étape déjà remplie : son numéro devient une coche
+const etapeFaite = {
+  photo: () => !!photo,
+  pans: () => ch.pans.some((p) => p.coins && (panValide(p) || p.estime || p.plan || p.masque)),
+  tuile: () => !!ch.colorisId,
+  metre: () => ch.pans.some((p) => num(p.largeurBas) > 0 && num(p.rampant) > 0),
+  export: () => false,
+};
 function allerA(e) {
   etape = e;
   $$('#etapes button').forEach((b) => {
     b.classList.toggle('actif', b.dataset.etape === e);
+    b.classList.toggle('fait', b.dataset.etape !== e && etapeFaite[b.dataset.etape]());
     b.disabled = !photo && (b.dataset.etape === 'pans' || b.dataset.etape === 'tuile');
   });
   $$('.etape').forEach((d) => (d.hidden = d.dataset.etape !== e));
@@ -198,6 +211,8 @@ $('#ch-photo').addEventListener('change', async (e) => {
 });
 
 function majApercuPhoto() {
+  $('#zone-photo').classList.toggle('compact', !!photo);
+  $('#zone-photo b').textContent = photo ? 'Changer la photo' : 'Prendre ou choisir la photo du toit';
   const img = $('#apercu-photo');
   if (photo) { img.src = photo.toDataURL('image/jpeg', 0.8); img.hidden = false; }
   else img.hidden = true;
@@ -1096,20 +1111,59 @@ $('#m-ajout-pan').addEventListener('click', () => {
 let vue3d = null, minuterie3D = null;
 const pansNum = () => ch.pans.map((p) => ({ ...p, largeurBas: num(p.largeurBas), largeurHaut: num(p.largeurHaut), rampant: num(p.rampant) }));
 const toitCourant = () => ch.toit || deduireToit(pansNum());
-$('#t-type').innerHTML = Object.entries(TYPES_TOIT).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+const options = (l) => Object.entries(l).map(([k, v]) => `<option value="${k}">${v}</option>`).join('');
+$('#t-type').innerHTML = options(TYPES_TOIT);
+$('[data-toit-choix=typeLucarne]').innerHTML = options(TYPES_LUCARNE);
+$$('#t-compteurs [data-compte]').forEach((d) => {
+  d.insertAdjacentHTML('beforeend', '<div class="pas"><button data-pas="-1" aria-label="Enlever">−</button><b>0</b><button data-pas="1" aria-label="Ajouter">+</button></div>');
+  $$('button', d).forEach((b) => b.addEventListener('click', () => {
+    const k = d.dataset.compte, max = { cheminees: 4, panneaux: 24 }[k] || 12;
+    changerToit(k, Math.min(max, Math.max(0, num(toitCourant()[k]) + Number(b.dataset.pas))));
+  }));
+});
 
 function remplirToit() {
-  const t = toitCourant();
+  const t = { ...TOIT_DEFAUT, ...toitCourant() };
   $('#t-type').value = t.type;
-  for (const k of ['longueur', 'largeur', 'rampant']) if (document.activeElement !== $(`#t-${k}`)) $(`#t-${k}`).value = fmt(t[k]);
-  $('#t-largeur-lib').textContent = t.type === 'appentis' ? 'Largeur (avancée du toit) (m)' : t.type === '4pans' ? 'Largeur côté croupe (m)' : 'Largeur du pignon (m)';
+  $$('[data-toit]').forEach((i) => { if (document.activeElement !== i) i.value = fmt(t[i.dataset.toit]); });
+  $$('[data-toit-choix]').forEach((i) => (i.value = t[i.dataset.toitChoix]));
+  $$('#carte-3d [data-pour]').forEach((d) => (d.hidden = d.dataset.pour !== t.type));
+  $$('#t-compteurs [data-compte]').forEach((d) => {
+    const n = num(t[d.dataset.compte]);
+    $('b', d).textContent = n;
+    d.classList.toggle('present', n > 0);
+    $('[data-pas="-1"]', d).disabled = n <= 0;
+  });
+  $('#t-lucarne').hidden = !(num(t.lucarnes) > 0);
+  $('#t-largeur-lib').textContent = { appentis: 'Avancée du toit (m)', '4pans': 'Largeur côté croupe (m)' }[t.type] || 'Largeur du pignon (m)';
+  $('#t-rampant-lib').textContent = t.type === 'brisis' ? 'Rampant du haut, terrasson (m)' : 'Rampant (m)';
 }
 function changerToit(k, v) {
-  ch.toit = { ...toitCourant(), [k]: v, supposition: false };
+  const avant = toitCourant(), t = { ...avant, [k]: v };
+  // une mesure saisie : la pente n'est plus une supposition
+  if (['longueur', 'largeur', 'rampant'].includes(k)) t.supposition = false;
+  if (k === 'type' && v === 'brisis' && avant.type !== 'brisis') {
+    // le rampant saisi allait de l'égout au faîtage : on propose un terrasson à 30° au-dessus du brisis
+    t.rampantBrisis = num(t.rampantBrisis) || TOIT_DEFAUT.rampantBrisis;
+    const reste = num(t.largeur) / 2 - t.rampantBrisis * Math.cos(((num(t.penteBrisis) || TOIT_DEFAUT.penteBrisis) * Math.PI) / 180);
+    t.rampantDroit = t.rampant;
+    if (reste > 0.5) t.rampant = Math.round((reste / Math.cos(Math.PI / 6)) * 100) / 100;
+  }
+  if (k === 'type' && (v === 'appentis') !== (avant.type === 'appentis')) {
+    // un seul pan couvre toute la largeur, deux pans la partagent : même pente, largeur doublée ou moitié
+    const l = num(t.largeur) * (v === 'appentis' ? 0.5 : 2);
+    if (l > 0) t.largeur = Math.round(l * 100) / 100;
+  }
+  if (k === 'type' && v !== 'brisis' && avant.type === 'brisis' && num(t.rampantDroit)) t.rampant = t.rampantDroit;
+  if (k === 'type' && v === 'L' && !num(t.aileLargeur)) {
+    t.aileLargeur = Math.round(Math.min(num(t.largeur) * 0.75, num(t.longueur) * 0.5) * 10) / 10 || TOIT_DEFAUT.aileLargeur;
+  }
+  ch.toit = t;
   sauver(); majToit3D();
 }
 $('#t-type').addEventListener('change', (e) => changerToit('type', e.target.value));
-for (const k of ['longueur', 'largeur', 'rampant']) $(`#t-${k}`).addEventListener('input', (e) => changerToit(k, num(e.target.value) || ''));
+$$('[data-toit]').forEach((i) => i.addEventListener('input', () => changerToit(i.dataset.toit, num(i.value) || (/^\s*0/.test(i.value) ? 0 : ''))));
+$$('[data-toit-choix]').forEach((i) => i.addEventListener('change', () => changerToit(i.dataset.toitChoix, i.value)));
 $('#t-depuis-faces').addEventListener('click', () => { ch.toit = null; sauver(); majToit3D(); toast('Toit repris des faces saisies.'); });
 $('#t-vers-metre').addEventListener('click', () => {
   const g = geometrieToit(toitCourant());
@@ -1118,18 +1172,21 @@ $('#t-vers-metre').addEventListener('click', () => {
   $$('[data-lin]').forEach((i) => (i.value = fmt(ch.lineaires?.[i.dataset.lin] ?? '')));
   sauver(); majResultat();
   $('[data-lin=faitage]').scrollIntoView({ behavior: 'smooth', block: 'center' });
-  toast('Longueurs reprises du toit 3D (les noues restent à saisir).');
+  toast('Longueurs reprises du toit en 3D.');
+});
+$$('#t-vues button').forEach((b) => b.addEventListener('click', () => {
+  $$('#t-vues button').forEach((x) => x.classList.toggle('actif', x === b));
+  vue3d?.cadrer(b.dataset.vue);
+}));
+$('#t-plein').addEventListener('click', () => {
+  const plein = $('#vue3d').classList.toggle('plein');
+  document.body.classList.toggle('fige', plein);
+  $('#t-plein').setAttribute('aria-label', plein ? 'Quitter le plein écran' : 'Plein écran');
 });
 
-async function textureToit() {
-  const c = colorisParId(ch.colorisId);
-  if (!c) return null;
-  try {
-    const t = tuileCourante();
-    const j = await (await fetch(`textures/${c.coloris.id}.json`)).json();
-    const hRang = j.rows.reduce((a, r) => a + (r.y1 - r.y0), 0) / j.rows.length;
-    return { url: `textures/${c.coloris.id}.jpg`, largeurM: (j.w / j.tileW) * t.largeurUtile / 100, hauteurM: (j.h / hRang) * t.pureau / 100 };
-  } catch { return null; }
+function tuile3D() {
+  const t = tuileCourante();
+  return { colorisId: colorisParId(ch.colorisId) ? ch.colorisId : null, pureau: t.pureau / 100, largeurUtile: t.largeurUtile / 100 };
 }
 
 function majToit3D() {
@@ -1140,21 +1197,27 @@ function majToit3D() {
     const toit = toitCourant();
     const g = geometrieToit(toit);
     const info = $('#t-info');
+    const chiffres = $('#t-chiffres');
+    chiffres.hidden = !!g.erreur;
     if (g.erreur) { info.innerHTML = `<span class="alerte">${g.erreur}</span>`; }
     else {
       const l = g.lineaires, mini = penteMini(tuileCourante());
-      let txt = `Pente ${g.pente}° · faîtage à ${fmt(g.h)} m au-dessus de l'égout · surface ≈ ${fmt(g.surface)} m².<br>`
-        + `Faîtage ${fmt(l.faitage)} m${l.aretiers ? ` · arêtiers ${fmt(l.aretiers)} m` : ''}${l.rivesG ? ` · rives ${fmt(l.rivesG)} m à gauche et ${fmt(l.rivesD)} m à droite` : ''} · égout ${fmt(l.egout)} m.`;
+      chiffres.innerHTML = `<div><b>${g.penteBrisis ? `${g.penteBrisis}°/${g.pente}°` : `${g.pente}°`}</b><span>${g.penteBrisis ? 'brisis / terrasson' : 'de pente'}</span></div>
+        <div><b>${fmt(g.h)}</b><span>m de haut</span></div><div><b>${fmt(Math.round(g.surface * 10) / 10)}</b><span>m² de toiture</span></div>`;
+      const parts = [['Faîtage', l.faitage], ['arêtiers', l.aretiers], ['noues', l.noues], ['rives gauches', l.rivesG], ['rives droites', l.rivesD], ['égout', l.egout]].filter(([, v]) => v > 0);
+      let txt = `${parts.map(([n, v]) => `${n} ${fmt(v)} m`).join(' · ')}.`;
       if (mini && g.pente < mini) txt += `<br><b>⚠ Pente sous le minimum de la fiche (${mini}°) : vérifier la tuile ou la pose.</b>`;
-      if (toit.supposition) txt += `<br>Largeur pas encore mesurée : pente de 40° supposée. Saisissez la vraie largeur pour avoir la bonne pente.`;
+      if (g.enTrop) txt += `<br>Plus de place sur le toit : ${g.enTrop} élément${g.enTrop > 1 ? 's' : ''} non dessiné${g.enTrop > 1 ? 's' : ''}.`;
+      if (toit.supposition) txt += '<br>Largeur pas encore mesurée : pente de 40° supposée. Saisissez la vraie largeur pour avoir la bonne pente.';
       info.innerHTML = txt;
     }
     try {
       vue3d ||= new Vue3D($('#vue3d'));
-      await vue3d.afficher(g, await textureToit());
+      await vue3d.afficher(g, tuile3D());
     } catch (e) {
       console.error(e);
       $('#vue3d').innerHTML = '<p class="aide" style="padding:12px">Vue 3D indisponible sur ce téléphone.</p>';
+      $('#t-vues').hidden = true;
     }
   }, 250);
 }
@@ -1216,7 +1279,7 @@ $('#btn-copier').addEventListener('click', async () => {
 $('#btn-pdf').addEventListener('click', async (e) => {
   const r = resultatCourant();
   if (!r.lignes.length) return toast('Saisissez d\'abord les dimensions des pans.');
-  const b = e.currentTarget; b.disabled = true; const txt = b.textContent; b.textContent = 'Préparation du PDF…';
+  const b = e.currentTarget; b.disabled = true; const txt = b.innerHTML; b.textContent = 'Préparation du PDF…';
   try {
     let avant = null, apres = null;
     if (photo && ch.colorisId) {
@@ -1226,7 +1289,7 @@ $('#btn-pdf').addEventListener('click', async (e) => {
     await partagerFichier(blob, nomFichier('materiaux', 'pdf'));
   } catch (err) {
     console.error(err); toast('PDF impossible : ' + err.message);
-  } finally { b.disabled = false; b.textContent = txt; }
+  } finally { b.disabled = false; b.innerHTML = txt; }
 });
 
 // ---------- démarrage ----------

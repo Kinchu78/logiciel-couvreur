@@ -84,5 +84,7 @@ cd app && python3 -m http.server 8080
 
 ## Toit en 3D
 
-- `js/toit3d.js` : type de toit (2 pans, 4 pans à croupes, appentis) déduit des faces, modifiable dans le Métré ; pente, hauteur, longueurs (faîtage, arêtiers, rives, égout) et vue 3D avec la tuile choisie.
-- three.js (licence MIT) réduit aux pièces utiles dans `vendor/three/three.min.js`, chargé seulement à l’ouverture du Métré.
+- `js/toit3d.js` : géométrie seule, sans dessin. Types de toit : 2 pans, 4 pans à croupes, 2 pans avec croupettes, en L ou en T (noues), à la Mansart (brisis et terrasson), appentis. Le type est déduit des faces et se change dans le Métré. Donne la pente, la hauteur, la surface et les longueurs (faîtage, arêtiers, noues, rives, égout), lucarnes comprises (jacobine, capucine, rampante). Toutes les pentes sont égales, sauf le brisis.
+- Lucarnes, Velux et panneaux solaires sont répartis tout seuls sur la place libre (devant d'abord) : le dessin montre combien il y en a, pas leur place exacte. Cheminées, Velux et panneaux ne changent pas les quantités.
+- `js/vue3d.js` : la maison dessinée avec three.js. Tuiles posées rang par rang avec la texture du coloris, faîtières, rives, noues et gouttières en zinc, murs, ombres. L'ombre est calculée une seule fois par changement, pour ménager le téléphone.
+- three.js (licence MIT) réduit aux pièces utiles dans `vendor/three/three.min.js` (liste et commande : `outils/three/entree.js`), chargé seulement à l’ouverture du Métré.
