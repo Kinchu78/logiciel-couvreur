@@ -71,6 +71,36 @@ export async function segmenter(photo, points) {
   return res;
 }
 
+// Carte « toit » (256 × 256) : pour chaque endroit de la photo, chance que ce soit du toit et pas un mur, un arbre
+// ou le ciel. Tête apprise sur des centaines de photos de maisons (outils/entrainement), posée sur l'analyse
+// déjà faite par le modèle : presque rien à calculer en plus.
+export async function carteToit(photo) {
+  const s = 1024 / Math.max(photo.width, photo.height);
+  const c = document.createElement('canvas');
+  c.width = c.height = 256;
+  const cx = c.getContext('2d', { willReadFrequently: true });
+  cx.fillStyle = '#000'; cx.fillRect(0, 0, 256, 256);
+  cx.imageSmoothingQuality = 'high';
+  cx.drawImage(photo, 0, 0, Math.round(photo.width * s / 4), Math.round(photo.height * s / 4));
+  const pixels = cx.getImageData(0, 0, 256, 256).data;
+  const r = await appel({ type: 'toit', pixels, w: photo.width * s, h: photo.height * s }, [pixels.buffer]);
+  return r.carte;
+}
+
+// Carte remise à la taille W × H
+function agrandirCarte(carte, W, H) {
+  const k = 256 / Math.max(W, H), out = new Float32Array(W * H);
+  for (let y = 0; y < H; y++) {
+    const v = Math.min(Math.max((y + 0.5) * k - 0.5, 0), 254.999), y0 = v | 0, fy = v - y0;
+    for (let x = 0; x < W; x++) {
+      const u = Math.min(Math.max((x + 0.5) * k - 0.5, 0), 254.999), x0 = u | 0, fx = u - x0, i = y0 * 256 + x0;
+      const a = carte[i] + (carte[i + 1] - carte[i]) * fx, b = carte[i + 256] + (carte[i + 257] - carte[i + 256]) * fx;
+      out[y * W + x] = a + (b - a) * fy;
+    }
+  }
+  return out;
+}
+
 // Garde la partie du masque qui contient le point, bouche les petits trous (bruit)
 export function nettoyer(masque, W, H, px, py) {
   const out = new Uint8Array(W * H);
@@ -166,6 +196,11 @@ function evaluateur(photo) {
 // Modèle appris sur le banc d'essai (photos de chantiers) : régression logistique.
 export function mesuresContour(photo, m, ev = evaluateur(photo)) {
   const W = photo.width, H = photo.height, d = ev.pix;
+  if (ev.carte) {
+    let k = 0, t = 0;
+    for (let i = 0; i < W * H; i++) if (m[i]) { k++; t += ev.carte[i]; }
+    return { proba: k ? t / k : 0 };
+  }
   const lum = (i) => 0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2];
   let n = 0, sL = 0, sS = 0, gv = 0, gh = 0, gt = 0, bas = 0, cielHaut = 0, nHaut = 0, x0 = W, x1 = 0, y0 = H, y1 = 0, veg = 0;
   for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
@@ -267,6 +302,11 @@ export async function chercherToutesFaces(photo, progression) {
   petit.width = Math.round(W * s); petit.height = Math.round(H * s);
   petit.getContext('2d').drawImage(photo, 0, 0, petit.width, petit.height);
   const w = petit.width, h = petit.height, totalP = w * h;
+  try {
+    const carte = await carteToit(photo);
+    const faces = await facesParCarte(photo, petit, carte, progression);
+    if (faces) return faces;
+  } catch (e) { console.error('carte du toit indisponible', e); }
   const ev = evaluateur(petit);
   const cands = [];
   const xs = [0.1, 0.23, 0.36, 0.5, 0.64, 0.77, 0.9], ys = [0.14, 0.26, 0.38, 0.5, 0.62, 0.74];
@@ -323,6 +363,491 @@ export async function chercherToutesFaces(photo, progression) {
   progression?.(0.95);
   await affinerFaces(photo, faces, evG);
   return faces;
+}
+
+// Recherche guidée par la carte « toit » : on ne touche la photo que là où il y a du toit, et chaque contour proposé
+// est jugé sur la part de toit qu'il contient. Renvoie null si la carte ne voit pas de toit.
+async function facesParCarte(photo, petit, carte, progression) {
+  const w = petit.width, h = petit.height, n = w * h, grand = Math.max(w, h);
+  const P = agrandirCarte(carte, w, h);
+  const Z = toitPrincipal(P, w, h);
+  let aireZ = aire(Z);
+  if (aireZ < n * 0.012) return null;
+  const pix = petit.getContext('2d').getImageData(0, 0, w, h).data;
+  const lab = labImage(pix, n);
+  const min = Math.max(n * 0.006, Math.min(n * 0.015, aireZ * 0.08));
+  // panneaux solaires : à laisser en place, donc hors du toit à couvrir
+  const panneaux = await panneauxSolaires(petit, Z, lab, w, h);
+  panneaux.push(...await fenetresDeToit(petit, Z, panneaux, lab, w, h));
+  for (const m of panneaux) for (let i = 0; i < n; i++) if (m[i]) Z[i] = 0;
+  aireZ = aire(Z);
+  const pres = dilater(Z, w, h, Math.max(1, Math.round(grand * 0.006)));
+
+  // contours proposés pour des points, avec leur part de toit
+  const proposer = async (pts) => {
+    const l = [], props = await segmenter(petit, pts);
+    props.forEach((pr, idx) => {
+      const m = nettoyer(pr.masque, w, h, pts[0][0], pts[0][1]);
+      if (!m) return;
+      const a = aire(m), dedans = recouvrement(m, pres);
+      l.push({ masque: m, aire: a, dedans, purete: dedans / (a || 1), score: pr.score, src: [{ pts, idx }] });
+    });
+    return l.sort((p, q) => p.aire - q.aire);
+  };
+
+  const reste = Z.slice(), pris = new Uint8Array(n), choisis = [];
+  for (let k = 0; k < 16; k++) {
+    // point le plus au cœur du toit pas encore couvert
+    const vide = new Uint8Array(n);
+    for (let i = 0; i < n; i++) vide[i] = reste[i] ? 0 : 1;
+    const d = distanceChamfer(vide, w, h);
+    let bi = -1, bd = grand * 0.009;
+    for (let i = 0; i < n; i++) if (d[i] > bd && d[i] < 1e8) { bd = d[i]; bi = i; }
+    if (bi < 0) break;
+    const x = bi % w, y = (bi / w) | 0;
+    let l = await proposer([[x, y, 1]]);
+    // un quadrilatère net entouré de tuiles d'une autre allure : panneau ou fenêtre de toit, laissé en place
+    const pose = l.find((c) => c.aire < aireZ * 0.6 && poseSurToit(c.masque, Z, lab, w, h));
+    if (pose) {
+      const m = dilater(pose.masque, w, h, 1);
+      panneaux.push(m);
+      for (let i = 0; i < n; i++) if (m[i]) { Z[i] = 0; reste[i] = 0; pres[i] = 0; }
+      continue;
+    }
+    let sains = l.filter((c) => c.purete > 0.88 && c.aire >= min);
+    if (!sains.length) {
+      // le contour déborde (façade, arbre, ciel) : on montre au modèle un point qui n'est pas du toit
+      const f = l.filter((c) => c.purete <= 0.88 && c.dedans >= min).sort((p, q) => q.dedans - p.dedans)[0];
+      if (f) {
+        const hors = new Uint8Array(n);
+        for (let i = 0; i < n; i++) hors[i] = f.masque[i] && !pres[i] ? 1 : 0;
+        const z = zones(hors, w, h, 20).sort((p, q) => q.pixels.length - p.pixels.length)[0];
+        const pts = [[x, y, 1]];
+        if (z) pts.push([...pointInterieur(z, w, h), 0]);
+        const l2 = await proposer(pts);
+        sains = l2.filter((c) => c.purete > 0.88 && c.aire >= min);
+        // toujours pas : on coupe le meilleur contour au bord du toit
+        if (!sains.length) {
+          const c = [...l, ...l2].filter((q) => q.dedans >= min).sort((p, q) => q.dedans * q.purete - p.dedans * p.purete)[0];
+          if (c) {
+            const m = c.masque.slice();
+            for (let i = 0; i < n; i++) if (!pres[i]) m[i] = 0;
+            sains = [{ ...c, masque: m, aire: aire(m), coupe: true }];
+          }
+        }
+      }
+    }
+    // un reste mince au bord (gouttière, planche de rive) n'est pas une face
+    if (k > 0 && sains[0]?.coupe && bd < grand * 0.018) { for (let i = 0; i < n; i++) if (sains[0].masque[i]) reste[i] = 0; sains = []; }
+    // du plus petit au plus grand, sans ceux dont le modèle n'est pas sûr (quelques tuiles d'une photo prise de
+    // près) : on prend le plus grand qui reste une même face plane, de même couleur
+    const sur = Math.max(...sains.map((q) => q.score)) - 0.12;
+    sains = sains.filter((q) => q.score >= sur);
+    let c = sains[0];
+    for (const g of sains.slice(1)) if (g.aire < aireZ * 1.05 && memeFace(c, g, lab, w, h)) c = g;
+    if (c) {
+      let neuf = 0;
+      for (let i = 0; i < n; i++) if (c.masque[i] && !pris[i]) neuf++;
+      if (neuf >= min * 0.7) {
+        const m = c.masque.slice();
+        for (let i = 0; i < n; i++) { if (pris[i]) m[i] = 0; else if (m[i]) pris[i] = 1; }
+        choisis.push({ ...c, masque: m, aire: neuf });
+      }
+      const large = dilater(c.masque, w, h, Math.max(1, Math.round(grand * 0.004)));
+      for (let i = 0; i < n; i++) if (large[i]) reste[i] = 0;
+    }
+    const R = Math.max(3, Math.round(bd * 0.8));
+    for (let yy = Math.max(0, y - R); yy <= Math.min(h - 1, y + R); yy++) for (let xx = Math.max(0, x - R); xx <= Math.min(w - 1, x + R); xx++) reste[yy * w + xx] = 0;
+    progression?.(Math.min(0.6, 0.1 + 0.5 * (1 - aire(reste) / aireZ)));
+  }
+  // deux morceaux voisins de même couleur qui forment ensemble un seul pan : réunis
+  for (let encore = true; encore;) {
+    encore = false;
+    for (let i = 0; i < choisis.length && !encore; i++) for (let j = i + 1; j < choisis.length && !encore; j++) {
+      const u = unir(choisis[i], choisis[j], lab, w, h);
+      if (u) { choisis[i] = u; choisis.splice(j, 1); encore = true; }
+    }
+  }
+
+  // pleine résolution
+  const W = photo.width, H = photo.height, N = W * H, e = W / w;
+  const ev = evaluateur(photo);
+  ev.carte = agrandirCarte(carte, W, H);
+  // zone permise : le toit principal, avec un peu de marge (le bord exact vient du contour, pas de la carte)
+  const permis = new Uint8Array(N);
+  {
+    const marge = dilater(Z, w, h, Math.max(1, Math.round(grand * 0.012)));
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      const i = y * W + x;
+      permis[i] = ev.carte[i] > 0.22 && marge[Math.min(h - 1, (y / e) | 0) * w + Math.min(w - 1, (x / e) | 0)] ? 1 : 0;
+    }
+  }
+  const prisG = new Uint8Array(N), faces = [];
+  if (panneaux.length) {
+    faces.panneaux = new Uint8Array(N);
+    for (const m of panneaux) for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      if (m[Math.min(h - 1, (y / e) | 0) * w + Math.min(w - 1, (x / e) | 0)]) { faces.panneaux[y * W + x] = 1; permis[y * W + x] = 0; }
+    }
+  }
+  choisis.sort((p, q) => p.aire - q.aire);
+  for (const [k, c] of choisis.entries()) {
+    progression?.(0.6 + 0.25 * (k + 1) / choisis.length);
+    const m = new Uint8Array(N);
+    let point = null;
+    for (const { pts, idx } of c.src) {
+      const g = pts.map(([x, y, q]) => [x * e, y * e, q]);
+      const props = await segmenter(photo, g);
+      const o = nettoyer(props[idx].masque, W, H, g[0][0], g[0][1]);
+      point ||= [g[0][0], g[0][1]];
+      if (o) for (let i = 0; i < N; i++) if (o[i]) m[i] = 1;
+    }
+    for (let i = 0; i < N; i++) if (prisG[i] || !permis[i]) m[i] = 0;
+    // garde les morceaux qui comptent
+    const zs = zones(m, W, H, N * 0.002);
+    m.fill(0);
+    for (const z of zs) for (const i of z.pixels) m[i] = 1;
+    const a = aire(m);
+    if (a < N * 0.005) continue;
+    for (let i = 0; i < N; i++) if (m[i]) prisG[i] = 1;
+    if (!m[Math.round(point[1]) * W + Math.round(point[0])]) point = pointInterieur(zs[0], W, H);
+    const mes = mesuresContour(photo, m, ev);
+    faces.push({ masque: m, aire: a, point, proba: mes.proba, etroit: false, mesures: mes });
+  }
+  // toit vu par la carte mais dans aucun contour : gardé tel quel
+  const oubli = new Uint8Array(N), couvert = dilater(prisG, W, H, Math.max(2, Math.round(Math.max(W, H) * 0.004)));
+  for (let i = 0; i < N; i++) oubli[i] = permis[i] && ev.carte[i] > 0.55 && !couvert[i] ? 1 : 0;
+  const mince = Math.max(3, Math.round(Math.max(W, H) * 0.01));
+  const coeur = eroder(oubli, W, H, mince);
+  for (const z of zones(coeur, W, H, N * 0.0025)) {
+    const t = new Uint8Array(N);
+    for (const i of z.pixels) t[i] = 1;
+    const m = dilater(t, W, H, mince + Math.round(mince / 2));
+    for (let i = 0; i < N; i++) if (m[i] && (prisG[i] || !permis[i] || ev.carte[i] < 0.5)) m[i] = 0;
+    for (let i = 0; i < N; i++) if (m[i]) prisG[i] = 1;
+    const mes = mesuresContour(photo, m, ev);
+    faces.push({ masque: m, aire: aire(m), point: pointInterieur(z, W, H), proba: mes.proba, etroit: false, mesures: mes, reste: true });
+  }
+  if (!faces.length) {
+    // aucun contour retenu (toit presque couvert de panneaux) : le toit de la carte, tel quel
+    const m = new Uint8Array(N);
+    for (let i = 0; i < N; i++) m[i] = permis[i] && ev.carte[i] > 0.35 ? 1 : 0;
+    for (const z of zones(m, W, H, N * 0.0008).slice(0, 6)) {
+      const t = new Uint8Array(N);
+      for (const i of z.pixels) t[i] = 1;
+      const mes = mesuresContour(photo, t, ev);
+      faces.push({ masque: t, aire: z.pixels.length, point: pointInterieur(z, W, H), proba: mes.proba, etroit: false, mesures: mes, reste: true });
+    }
+  }
+  sansBlanc(faces, ev, W, H);
+  if (!faces.length) return null;
+  absorber(faces, ev, W, H);
+  progression?.(0.88);
+  couperEgout(photo, faces, ev);
+  progression?.(0.92);
+  await affinerFaces(photo, faces, ev);
+  return faces;
+}
+
+// Bande au moins 5 fois plus longue que large, de même teinte que les tuiles
+function bandeDeTuiles(o, lab, st, W, H) {
+  let n = 0, x = 0, y = 0, xx = 0, yy = 0, xy = 0;
+  for (let i = 0; i < W * H; i++) if (o[i]) { const u = i % W, v = (i / W) | 0; n++; x += u; y += v; xx += u * u; yy += v * v; xy += u * v; }
+  if (n < 20) return false;
+  xx = xx / n - (x / n) ** 2; yy = yy / n - (y / n) ** 2; xy = xy / n - (x / n) * (y / n);
+  const t = (xx + yy) / 2, d = Math.hypot((xx - yy) / 2, xy);
+  if (Math.sqrt((t + d) / Math.max(t - d, 0.1)) < 5) return false;
+  return memeTeinte(couleurMoyenne(lab, o), st);
+}
+
+// Même teinte que les tuiles, plus claire ou plus sombre
+function memeTeinte(c, st) {
+  const ch = Math.hypot(c.a, c.b), ct = Math.hypot(st.c[1], st.c[2]);
+  if (ct < 10) return ch < 12 && Math.abs(c.L - st.c[0]) < 18;
+  return ch > 0.6 * ct && (c.a * st.c[1] + c.b * st.c[2]) / (ch * ct) > 0.8;
+}
+const moyenneSur = (v, m) => { let k = 0, t = 0; for (let i = 0; i < m.length; i++) if (m[i]) { k++; t += v[i]; } return k ? t / k : 0; };
+
+// Avance chaque face, de proche en proche, sur ce que la carte dit être du toit et qui a la couleur des tuiles
+// (derniers rangs au-dessus de la gouttière, pied de cheminée, bord de noue)
+function completer(faces, ev, lab, interdit, W, H) {
+  const N = W * H, a = new Int16Array(N).fill(-1);
+  faces.forEach((f, k) => { for (let i = 0; i < N; i++) if (f.masque[i]) a[i] = k; });
+  const st = faces.map((f) => f.tuiles || statsTuiles(lab, f.masque));
+  // au bord, la carte est floue : vers le haut et les côtés (faîtage, rive), une teinte franche de tuile suffit
+  // (quelques pixels au plus, pour ne pas grimper le long d'une cheminée en briques)
+  const loin = new Uint8Array(N), max = Math.max(3, Math.round(Math.max(W, H) / 130));
+  const va = (i, k, bas, d) => a[i] < 0 && !interdit[i] && st[k] && (ev.carte[i] > 0.5
+    ? distTuile(lab, i, st[k]) < 2.2 || memeTuileOmbre(lab, i, st[k]) || ombrePortee(lab, i, st[k])
+    : !bas && d < max && ev.carte[i] > 0.12 && !ev.ciel[i] && distTuile(lab, i, st[k]) < 1.8);
+  let front = [];
+  for (let i = 0; i < N; i++) if (a[i] >= 0) front.push(i);
+  while (front.length) {
+    const suite = [];
+    for (const i of front) {
+      const x = i % W, k = a[i];
+      const vers = (j, bas) => {
+        if (!va(j, k, bas, loin[i])) return;
+        a[j] = k; loin[j] = ev.carte[j] > 0.5 ? 0 : loin[i] + 1; suite.push(j);
+      };
+      if (x > 0) vers(i - 1, false);
+      if (x < W - 1) vers(i + 1, false);
+      if (i >= W) vers(i - W, false);
+      if (i < N - W) vers(i + W, true);
+    }
+    for (const i of suite) { faces[a[i]].masque[i] = 1; faces[a[i]].bouche = true; }
+    front = suite;
+  }
+}
+
+// Joues et fronts blancs des lucarnes, corniches : la carte les prend parfois pour du toit. On enlève les surfaces
+// blanches quand le toit principal, lui, ne l'est pas
+function sansBlanc(faces, ev, W, H) {
+  if (!faces.length) return;
+  const N = W * H, lab = labImage(ev.pix, N), couleurs = faces.map((f) => couleurMoyenne(lab, f.masque));
+  const grande = couleurs.reduce((a, c) => (c.n * (c.L > 70 ? 0.3 : 1) > a.n * (a.L > 70 ? 0.3 : 1) ? c : a));
+  const seuil = Math.max(68, grande.L + 22), blanc = new Uint8Array(N), r = Math.max(1, Math.round(Math.max(W, H) / 500));
+  for (let i = 0; i < N; i++) if (lab[i * 3] > seuil && Math.hypot(lab[i * 3 + 1], lab[i * 3 + 2]) < 16) blanc[i] = 1;
+  const franc = dilater(eroder(blanc, W, H, r), W, H, r);
+  for (let k = faces.length - 1; k >= 0; k--) {
+    const f = faces[k];
+    let n = 0;
+    for (let i = 0; i < N; i++) if (f.masque[i] && franc[i]) n++;
+    if (n < f.aire * 0.03) continue;
+    for (let i = 0; i < N; i++) if (franc[i]) f.masque[i] = 0;
+    f.aire = aire(f.masque);
+    // il ne reste que des miettes entre des fenêtres : ce n'était pas une face
+    if (n > f.aire || f.aire < N * 0.004) faces.splice(k, 1);
+  }
+}
+
+// Un morceau presque entouré par une autre face de même couleur n'est pas un pan à part : il la rejoint
+function absorber(faces, ev, W, H) {
+  const lab = labImage(ev.pix, W * H);
+  for (let encore = true; encore;) {
+    encore = false;
+    faces.sort((a, b) => a.aire - b.aire);
+    for (let i = 0; i < faces.length && !encore; i++) for (let j = faces.length - 1; j > i && !encore; j--) {
+      const a = faces[i], b = faces[j], pres = dilater(b.masque, W, H, 3);
+      let bord = 0, touche = 0;
+      for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) {
+        const q = y * W + x;
+        if (!a.masque[q] || (a.masque[q - 1] && a.masque[q + 1] && a.masque[q - W] && a.masque[q + W])) continue;
+        bord++; if (pres[q]) touche++;
+      }
+      if (touche < 0.5 * bord || ecartCouleur(couleurMoyenne(lab, a.masque), couleurMoyenne(lab, b.masque)) > 12) continue;
+      const da = dilater(a.masque, W, H, 3);
+      for (let q = 0; q < W * H; q++) if (a.masque[q] || (pres[q] && da[q])) b.masque[q] = 1;
+      b.aire = aire(b.masque); b.reste = false;
+      faces.splice(i, 1); encore = true;
+    }
+  }
+}
+
+const eroder = (m, W, H, r) => {
+  const v = new Uint8Array(W * H);
+  for (let i = 0; i < v.length; i++) v[i] = m[i] ? 0 : 1;
+  const d = dilater(v, W, H, r);
+  for (let i = 0; i < v.length; i++) v[i] = d[i] ? 0 : 1;
+  return v;
+};
+
+// Toit du chantier dans la carte : la plus grande zone (plutôt au milieu), ses dépendances, sans les toits des
+// voisins coupés par le bord de la photo
+function toitPrincipal(P, w, h) {
+  const n = w * h, m = new Uint8Array(n);
+  for (let i = 0; i < n; i++) m[i] = P[i] > 0.5 ? 1 : 0;
+  const lie = dilater(m, w, h, Math.max(1, Math.round(Math.max(w, h) * 0.008)));
+  const zs = zones(lie, w, h, n * 0.002).map((z) => {
+    const px = z.pixels.filter((i) => m[i]);
+    let bord = false;
+    for (const i of px) { const x = i % w; if (x < 2 || x > w - 3) { bord = true; break; } }
+    const cx = z.cx / w;
+    return { px, bord, note: px.length * (1 - 0.8 * Math.abs(cx - 0.5)) };
+  }).filter((z) => z.px.length > n * 0.003);
+  const out = new Uint8Array(n);
+  if (!zs.length) return out;
+  const tete = zs.reduce((a, z) => (z.note > a.note ? z : a));
+  // un autre toit ne compte que s'il est tout près (garage, annexe) ou presque aussi grand
+  const t = new Uint8Array(n);
+  for (const i of tete.px) { t[i] = 1; out[i] = 1; }
+  const pres = dilater(t, w, h, Math.round(Math.max(w, h) * 0.035));
+  for (const z of zs) {
+    if (z === tete) continue;
+    const part = z.px.length / tete.px.length;
+    if ((!z.bord && part > 0.6) || (part > (z.bord ? 0.45 : 0.06) && z.px.some((i) => pres[i]))) for (const i of z.px) out[i] = 1;
+  }
+  return out;
+}
+
+// Le contour m est-il un objet plat posé sur le toit (panneau, fenêtre de toit) ? Bords droits, toit tout autour,
+// et une surface plus lisse ou d'une autre couleur que les tuiles qui l'entourent
+function poseSurToit(m, Z, lab, w, h) {
+  const n = w * h, a = aire(m);
+  if (a < 30) return false;
+  const f = formePan(m, w, h);
+  if (globalThis.DEBUG_PANNEAUX) console.error('contour', a, 'forme', f.toFixed(2));
+  if (f < 0.86) return false;
+  const cotes = cotesEntoures(m, w, h, (i) => Z[i], 3, 7);
+  if (cotes < 3) return false;
+  const pres = dilater(m, w, h, 2), loin = dilater(m, w, h, 2 + Math.max(3, Math.round(Math.sqrt(a) * 0.18)));
+  const anneau = new Uint8Array(n);
+  for (let i = 0; i < n; i++) anneau[i] = loin[i] && !pres[i] && Z[i] ? 1 : 0;
+  if (bandeDeTuiles(m, lab, { c: Object.values(couleurMoyenne(lab, anneau)).slice(1) }, w, h)) return false;
+  const coeur = eroder(m, w, h, 2);
+  const c1 = couleurMoyenne(lab, coeur), c2 = couleurMoyenne(lab, anneau);
+  const g1 = grain(lab, coeur, w, h), g2 = grain(lab, anneau, w, h), e = ecartCouleur(c1, c2);
+  if (globalThis.DEBUG_PANNEAUX) console.error('posé ?', a, 'forme', f.toFixed(2), 'côtés', cotes, 'couleur', e.toFixed(1), 'grain', g1.toFixed(1), g2.toFixed(1));
+  return (e > 9 && g1 < 0.75 * g2) || (e > 4 && g1 < 0.6 * g2);
+}
+
+// Petites surfaces lisses au milieu des rangs de tuiles : fenêtres de toit, si le modèle y trouve un quadrilatère net
+async function fenetresDeToit(petit, Z, deja, lab, w, h) {
+  const n = w * h, aZ = aire(Z), out = [], libre = Z.slice();
+  for (const m of deja) for (let i = 0; i < n; i++) if (m[i]) libre[i] = 0;
+  // grain local (moyenne 5 × 5 des variations entre lignes voisines)
+  const g = new Float32Array(n), val = [];
+  for (let y = 3; y < h - 3; y++) for (let x = 2; x < w - 2; x++) {
+    const i = y * w + x;
+    if (!libre[i]) continue;
+    let s = 0;
+    for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) { const j = (i + dy * w + dx) * 3; s += Math.abs(2 * lab[j] - lab[j - w * 3] - lab[j + w * 3]); }
+    g[i] = s / 25;
+    if ((x + y) % 3 === 0) val.push(g[i]);
+  }
+  if (val.length < 100) return out;
+  const med = val.sort((a, b) => a - b)[val.length >> 1];
+  if (med < 2.5) return out; // tuiles trop petites ou photo floue : rien à comparer
+  const lisse = new Uint8Array(n);
+  for (let i = 0; i < n; i++) lisse[i] = libre[i] && g[i] < 0.5 * med ? 1 : 0;
+  const zs = zones(lisse, w, h, Math.max(8, aZ * 0.0008)).filter((z) => z.pixels.length < aZ * 0.05);
+  for (const z of zs.sort((a, b) => b.pixels.length - a.pixels.length).slice(0, 8)) {
+    const [x, y] = pointInterieur(z, w, h);
+    if (out.some((m) => m[Math.round(y) * w + Math.round(x)])) continue;
+    for (const pr of await segmenter(petit, [[x, y, 1]])) {
+      const o = nettoyer(pr.masque, w, h, x, y);
+      if (!o || aire(o) > aZ * 0.08 || !poseSurToit(o, Z, lab, w, h)) continue;
+      out.push(dilater(o, w, h, 1));
+      break;
+    }
+  }
+  return out;
+}
+
+// Nombre de côtés (sur 4) d'un quadrilatère bordés, juste à l'extérieur, par des points qui répondent à « toit »
+function cotesEntoures(m, w, h, toit, d0, d1) {
+  const geo = coinsBruts(m, w, h);
+  if (!geo) return 0;
+  const c = geo.coins, gx = (c[0][0] + c[1][0] + c[2][0] + c[3][0]) / 4, gy = (c[0][1] + c[1][1] + c[2][1] + c[3][1]) / 4;
+  let cotes = 0;
+  for (let k = 0; k < 4; k++) {
+    const [ax, ay] = c[k], [bx, by] = c[(k + 1) % 4], l = Math.hypot(bx - ax, by - ay);
+    if (l < 3) continue;
+    let nx = (by - ay) / l, ny = (ax - bx) / l;
+    if (nx * ((ax + bx) / 2 - gx) + ny * ((ay + by) / 2 - gy) < 0) { nx = -nx; ny = -ny; }
+    let oui = 0;
+    for (let q = 1; q < 20; q++) {
+      const x = ax + (bx - ax) * q / 20, y = ay + (by - ay) * q / 20;
+      for (let d = d0; d <= d1; d++) {
+        const xx = Math.round(x + nx * d), yy = Math.round(y + ny * d);
+        if (xx >= 0 && yy >= 0 && xx < w && yy < h && toit(yy * w + xx)) { oui++; break; }
+      }
+    }
+    if (oui >= 11) cotes++;
+  }
+  return cotes;
+}
+
+// Grain d'une surface : variation moyenne de luminosité entre deux lignes voisines (les rangs de tuiles)
+function grain(lab, m, w, h) {
+  let k = 0, s = 0;
+  for (let i = w; i < w * (h - 1); i++) if (m[i] && m[i - w] && m[i + w]) { k++; s += Math.abs(2 * lab[i * 3] - lab[(i - w) * 3] - lab[(i + w) * 3]); }
+  return k ? s / k : 0;
+}
+
+// Panneaux solaires (et fenêtres de toit) posés sur les tuiles : le verre renvoie le bleu du ciel. Ce sont des
+// quadrilatères nettement plus bleus que les tuiles qui les entourent. Le contour exact vient du modèle, sinon de
+// la tache elle-même.
+async function panneauxSolaires(petit, Z, lab, w, h) {
+  const n = w * h, aZ = aire(Z), out = [], coeur = eroder(Z, w, h, 2);
+  // le bleu (b* de Lab) des points du toit, en deux groupes : tuiles et verre
+  const hist = new Float64Array(80);
+  let total = 0, somme = 0;
+  for (let i = 0; i < n; i++) if (coeur[i]) { const b = Math.min(79, Math.max(0, Math.round(lab[i * 3 + 2]) + 40)); hist[b]++; total++; somme += b; }
+  if (total < 200) return out;
+  let nb = 0, sb = 0, seuil = -99, mieux = 0, ecart = 0, froid = 0;
+  for (let t = 0; t < 79; t++) {
+    nb += hist[t]; sb += t * hist[t];
+    if (!nb || nb === total) continue;
+    const m0 = sb / nb, m1 = (somme - sb) / (total - nb), v = nb * (total - nb) * (m1 - m0) ** 2;
+    if (v > mieux) { mieux = v; seuil = t + 0.5 - 40; ecart = m1 - m0; froid = m0 - 40; }
+  }
+  if (ecart < 6 || froid > -2) return out;
+  const verre = new Uint8Array(n);
+  for (let i = 0; i < n; i++) verre[i] = Z[i] && lab[i * 3 + 2] < seuil && lab[i * 3 + 1] < 6 ? 1 : 0;
+  // les cadres clairs coupent la tache : on referme, puis on enlève les fils
+  const r = Math.max(1, Math.round(Math.max(w, h) * 0.004));
+  const net = dilater(eroder(eroder(dilater(verre, w, h, r), w, h, r), w, h, r), w, h, r);
+  for (let i = 0; i < n; i++) if (!Z[i]) net[i] = 0;
+  for (const z of zones(net, w, h, Math.max(25, aZ * 0.006)).sort((p, q) => q.pixels.length - p.pixels.length).slice(0, 8)) {
+    let m = new Uint8Array(n);
+    for (const i of z.pixels) m[i] = 1;
+    // des tuiles sur trois côtés au moins : sinon c'est un versant entier tourné vers le ciel, pas un panneau
+    const f0 = formePan(m, w, h), a0 = z.pixels.length;
+    const cotes = cotesEntoures(m, w, h, (i) => Z[i] && !net[i], r + 2, 3 * r + 5);
+    if (globalThis.DEBUG_PANNEAUX) console.error('verre', Math.round(z.cx), Math.round(z.cy), a0, 'forme', f0.toFixed(2), 'côtés', cotes, 'écart', ecart.toFixed(1));
+    if (cotes < (ecart > 12 && f0 > 0.82 ? 2 : 3)) continue;
+    const [x, y] = pointInterieur(z, w, h);
+    let f = f0;
+    for (const pr of await segmenter(petit, [[x, y, 1]])) {
+      const o = nettoyer(pr.masque, w, h, x, y);
+      if (!o) continue;
+      const a = aire(o), c = recouvrement(o, m), fo = formePan(o, w, h);
+      if (c / (a + a0 - c) > 0.6 && fo >= Math.max(0.76, f0 - 0.03)) { m = o; f = fo; break; }
+    }
+    if (f >= 0.72) out.push(dilater(m, w, h, 1));
+  }
+  return out;
+}
+
+// Couleur moyenne (Lab) d'un masque, éventuellement sans une partie
+function couleurMoyenne(lab, m, sauf) {
+  let n = 0, L = 0, a = 0, b = 0;
+  for (let i = 0; i < m.length; i++) if (m[i] && !(sauf && sauf[i])) { n++; L += lab[i * 3]; a += lab[i * 3 + 1]; b += lab[i * 3 + 2]; }
+  return n ? { n, L: L / n, a: a / n, b: b / n } : { n: 0, L: 0, a: 0, b: 0 };
+}
+const ecartCouleur = (p, q) => Math.hypot((p.L - q.L) * 0.8, p.a - q.a, p.b - q.b);
+
+// Part commune entre un contour (trous bouchés) et le quadrilatère qui l'épouse : proche de 1 pour un pan plat
+function formePan(m, w, h) {
+  const geo = coinsBruts(m, w, h);
+  if (!geo) return 0;
+  let dedans = 0, total = 0;
+  const q = new Uint8Array(w * h);
+  remplirPolygone(geo.coins, w, h, (i) => { if (!q[i]) { q[i] = 1; total++; if (m[i]) dedans++; } });
+  return dedans / ((aire(m) + total - dedans) || 1);
+}
+
+// Le contour g (plus grand) est-il encore la même face que c ?
+function memeFace(c, g, lab, w, h) {
+  if (recouvrement(c.masque, g.masque) < 0.85 * c.aire) return false;
+  const reste = couleurMoyenne(lab, g.masque, c.masque);
+  if (reste.n < 0.05 * c.aire) return true;
+  if (ecartCouleur(couleurMoyenne(lab, c.masque), reste) > 9) return false;
+  c.forme ??= formePan(c.masque, w, h); g.forme ??= formePan(g.masque, w, h);
+  return g.forme > Math.min(0.8, c.forme - 0.03);
+}
+
+// Deux morceaux qui se touchent, de même couleur, et qui font ensemble un pan plus net : un seul
+function unir(p, q, lab, w, h) {
+  const pq = dilater(p.masque, w, h, 3);
+  if (recouvrement(pq, q.masque) < 12) return null;
+  if (ecartCouleur(couleurMoyenne(lab, p.masque), couleurMoyenne(lab, q.masque)) > 7) return null;
+  const m = p.masque.slice(), dq = dilater(q.masque, w, h, 3);
+  for (let i = 0; i < m.length; i++) if (q.masque[i] || (pq[i] && dq[i])) m[i] = 1;
+  const f = formePan(m, w, h);
+  p.forme ??= formePan(p.masque, w, h); q.forme ??= formePan(q.masque, w, h);
+  if (f < 0.84 || f < Math.max(p.forme, q.forme) - 0.04) return null;
+  return { masque: m, aire: aire(m), forme: f, src: [...p.src, ...q.src], purete: Math.min(p.purete, q.purete) };
 }
 
 // Faces voisines : un pan étroit (pignon, retour, autre versant) passe souvent entre les points de la grille.
@@ -532,6 +1057,8 @@ function statsTuiles(lab, m) {
 const memeTuileOmbre = (lab, i, st) => st.chroma > 12
   && Math.hypot(lab[i * 3 + 1] - st.c[1], lab[i * 3 + 2] - st.c[2]) < 1.2 * st.sab
   && lab[i * 3] > st.c[0] * 0.35 && lab[i * 3] < st.c[0] * 1.15;
+// Ombre portée (cheminée, arbre) sur des tuiles rouges : bien plus sombre, mais encore un peu rouge
+const ombrePortee = (lab, i, st) => st.c[1] > 10 && lab[i * 3] < 0.65 * st.c[0] && lab[i * 3 + 1] > Math.max(3, 0.15 * st.c[1]) && lab[i * 3 + 2] > -8;
 const dist1 = (lab, i, c, s) => Math.hypot((lab[i * 3] - c[0]) * 0.7, lab[i * 3 + 1] - c[1], lab[i * 3 + 2] - c[2]) / s;
 const distTuile = (lab, i, st) => (st.amas ? Math.min(dist1(lab, i, st.amas[0].c, st.amas[0].s), dist1(lab, i, st.amas[1].c, st.amas[1].s)) : dist1(lab, i, st.c, st.s));
 
@@ -605,7 +1132,7 @@ async function affinerFaces(photo, faces, ev) {
   if (!retenues.length) return;
   // interdit : ciel et contours sûrement pas du toit (murs, arbres)
   const interdit = new Uint8Array(N);
-  for (let i = 0; i < N; i++) interdit[i] = ev.ciel[i];
+  for (let i = 0; i < N; i++) interdit[i] = ev.ciel[i] || (ev.carte && ev.carte[i] < 0.12) || (faces.panneaux && faces.panneaux[i]) ? 1 : 0;
   const pris = new Uint8Array(N);
   for (const f of retenues) for (let i = 0; i < N; i++) if (f.masque[i]) pris[i] = 1;
   // sous la gouttière (une fois trouvée) : jamais du toit
@@ -712,8 +1239,27 @@ async function affinerFaces(photo, faces, ev) {
             }
           } catch (e) { /* on garde la fenêtre seule */ }
         }
+        // une bande étroite de même teinte que les tuiles : arêtier ou faîtage, pas un objet
+        if (ev.carte && bandeDeTuiles(choix.o, lab, st, W, H)) continue;
+        // une grande zone de même teinte, que la carte dit être du toit : tuiles à l'ombre ou au soleil
+        if (ev.carte && choix.a > aireF * 0.08 && memeTeinte(couleurMoyenne(lab, choix.o), st) && moyenneSur(ev.carte, choix.o) > 0.9) continue;
         for (let i = 0; i < N; i++) if (choix.o[i]) retirer[i] = 1;
       }
+    }
+    if (ev.carte) {
+      // le contour d'un objet emporte parfois les tuiles d'à côté (ombre de la cheminée, dernier rang au-dessus de
+      // la gouttière) : on les rend au toit si la carte y voit du toit
+      const tuile = new Uint8Array(N);
+      for (let i = 0; i < N; i++) if (retirer[i] && ev.carte[i] > 0.6 && (distTuile(lab, i, st) < 1.1 || memeTuileOmbre(lab, i, st) || ombrePortee(lab, i, st))) tuile[i] = 1;
+      // les joints sombres entre les rangs sont refermés, puis on ne garde que les morceaux francs
+      const r = Math.max(2, Math.round(Math.max(W, H) / 250));
+      const plein = eroder(dilater(tuile, W, H, r), W, H, r), franc = dilater(eroder(plein, W, H, r), W, H, r);
+      for (let i = 0; i < N; i++) if (retirer[i] && franc[i] && plein[i] && ev.carte[i] > 0.6) retirer[i] = 0;
+      // planches blanches des lucarnes prises dans le contour du toit : ni mousse ni ombre, on les laisse
+      const blanc = new Uint8Array(N);
+      for (let i = 0; i < N; i++) if (m[i] && lab[i * 3] > 68 && lab[i * 3] > st.c[0] + 25 && Math.hypot(lab[i * 3 + 1], lab[i * 3 + 2]) < 14) blanc[i] = 1;
+      const zb = zones(blanc, W, H, Math.max(20, aireF * 0.0006));
+      if (zb.reduce((t, z) => t + z.pixels.length, 0) < aireF * 0.06) for (const z of zb) for (const i of z.pixels) retirer[i] = 1;
     }
     const retirerL = dilater(retirer, W, H, Math.max(1, Math.round(Math.max(W, H) / 500)));
     // un objet retiré (lucarne, fenêtre, cheminée) ne doit pas revenir par les étapes suivantes
@@ -903,6 +1449,8 @@ async function affinerFaces(photo, faces, ev) {
     if (faces.length === avant) break;
   }
 
+  if (ev.carte) completer(faces.filter((f) => f.proba >= 0.5), ev, lab, interdit, W, H);
+
   // 4. petits trous entre deux faces (sous une cheminée, au bord d'un morceau ajouté) :
   // tuiles semblables restées libres, rattachées à la face qu'elles touchent le plus
   const gardees = faces.filter((f) => f.proba >= 0.5);
@@ -986,7 +1534,14 @@ async function affinerFaces(photo, faces, ev) {
     delete f.bouche;
     const vide = new Uint8Array(N);
     for (let i = 0; i < N; i++) vide[i] = f.masque[i] ? 0 : 1;
-    for (const z of zones(vide, W, H, 1)) if (z.pixels.length < N * 0.0002) for (const i of z.pixels) f.masque[i] = 1;
+    for (const z of zones(vide, W, H, 1)) {
+      // plus grands, seulement s'ils sont en plein toit et de la teinte des tuiles
+      const petit = z.pixels.length < N * 0.0002;
+      const oubli = !petit && ev.carte && f.tuiles && z.pixels.length < N * 0.0015
+        && z.pixels.reduce((t, i) => t + ev.carte[i], 0) > 0.9 * z.pixels.length
+        && z.pixels.reduce((t, i) => t + (distTuile(lab, i, f.tuiles) < 2.2 || ombrePortee(lab, i, f.tuiles) ? 1 : 0), 0) > 0.6 * z.pixels.length;
+      if (petit || oubli) for (const i of z.pixels) f.masque[i] = 1;
+    }
     f.aire = aire(f.masque);
   }
   regrouperChantier(faces, gardees, lab, W, H, ev, basToit);
@@ -1469,8 +2024,19 @@ export async function enleverZone(photo, masquePan, x, y) {
   return true;
 }
 
+// Le corps d'une face, sans les bouts étroits (bord de cheminée) ni les morceaux à part : c'est lui qui donne les coins
+function corpsDuMasque(m, W, H) {
+  const a = aire(m), r = Math.max(2, Math.round(Math.sqrt(a) * 0.035)), out = new Uint8Array(W * H);
+  const zs = zones(dilater(eroder(m, W, H, r), W, H, r), W, H, a * 0.12);
+  let garde = 0;
+  for (const z of zs) for (const i of z.pixels) if (m[i]) { out[i] = 1; garde++; }
+  return garde > 0.8 * a ? out : m;
+}
+
 // Enveloppe convexe réduite à 4 coins, rangés : haut gauche, haut droite, bas droite, bas gauche
-export function coinsDepuisMasque(masque, W, H) {
+export const coinsDepuisMasque = (masque, W, H) => coinsBruts(corpsDuMasque(masque, W, H), W, H);
+
+function coinsBruts(masque, W, H) {
   const pts = [];
   const pas = Math.max(1, Math.round(Math.max(W, H) / 800));
   for (let y = 0; y < H; y += pas) {

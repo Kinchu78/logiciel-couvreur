@@ -41,10 +41,21 @@ cd app && python3 -m http.server 8080
 
 ### Toutes les faces d'un coup, et taille sans mesurer
 
-- À l'ouverture d'une photo (ou avec « Trouver toutes les faces »), l'appli pose une grille de points, garde les contours
-  qui ne se recouvrent pas et trie toit / pas toit avec une petite régression logistique (`MODELE_TOIT` dans `detection.js`) :
-  position, ciel au-dessus, végétation, et texture (rangs et colonnes de tuiles : une brique est bien plus large que haute).
-  Les poids sont appris sur des contours étiquetés à la main (banc d'essai `outils/banc/`, photos hors dépôt).
+- Carte « toit » (`carteToit`) : une petite tête apprise (`modele/slimsam/tete_toit.onnx`, `outils/entrainement/`) donne,
+  pour chaque endroit de la photo, la chance que ce soit du toit et pas un mur, un arbre ou le ciel.
+- `facesParCarte` : l'appli garde le toit principal (sans ceux des voisins), demande à SlimSAM un contour au cœur de
+  chaque partie pas encore couverte, juge chaque contour sur la part de toit qu'il contient, et le coupe au bord du
+  toit s'il déborde sur la façade ou un arbre. Deux morceaux d'un même pan sont réunis ; le toit vu par la carte mais
+  dans aucun contour est ajouté tel quel.
+- `panneauxSolaires` : le verre renvoie le bleu du ciel. Un quadrilatère nettement plus bleu que les tuiles qui
+  l'entourent est un panneau solaire ou une fenêtre de toit : il n'est pas recouvert.
+- `fenetresDeToit` et `poseSurToit` : une petite surface lisse au milieu des rangs, où SlimSAM trouve un quadrilatère net
+  entouré de toit, reste aussi en place. `sansBlanc` enlève les joues, fronts et planches blanches des lucarnes.
+- `completer` : chaque face avance de proche en proche sur ce que la carte dit être du toit et qui a la teinte des tuiles
+  (derniers rangs, pied de cheminée, faîtage). `absorber` réunit un morceau presque entouré par une autre face.
+- Si la carte ne voit pas de toit (ou n'est pas disponible), l'ancienne recherche prend le relais : une grille de points,
+  puis un tri toit / pas toit par régression logistique (`MODELE_TOIT` dans `detection.js`), apprise sur des contours
+  étiquetés à la main (banc d'essai `outils/banc/`, photos hors dépôt).
 - `js/echelle.js` compte les rangs et les colonnes de tuiles en place (autocorrélation par fenêtres glissantes, la perspective
   rapproche les rangs du haut) et en tire une taille de face approximative (tuile à emboîtement ou plate devinée).
   Elle sert seulement au rendu tant que le couvreur n'a pas saisi ses mesures ; le métré n'utilise que les mesures saisies.
