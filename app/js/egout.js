@@ -28,6 +28,29 @@ export function finirFaitage({ W, H, masques, reperes, ciel }) {
   });
 }
 
+// Chantier : un mur crème sous la gouttière a presque la couleur des liteaux, et le versant descend parfois dessus. Mais un
+// enduit est lisse, alors que rangs et liteaux font des traits à chaque hauteur. On remonte jusqu'au premier rang.
+export function rognerMur({ W, H, masques, reperes, lum, lab }) {
+  masques.forEach((m, k) => {
+    const q = reperes[k]; if (!q || !q.coins) return;
+    const nb = 120, bas = q.y1 + 0.1 * q.R, dv = 0.5 * q.R / nb, haut = bas - 0.5 * q.R, traits = Array.from({ length: nb }, () => []), teintes = traits.map(() => []);
+    const rang = (i) => { const c = q.sur((i % W) + 0.5, ((i / W) | 0) + 0.5); return c ? Math.floor((c[1] - haut) / dv) : -1; };
+    for (let i = W; i < W * (H - 1); i += 3) if (m.masque[i]) { const j = rang(i); if (!(j >= 0 && j < nb)) continue; teintes[j].push(lab[i * 3 + 2] > 5 ? Math.atan2(lab[i * 3 + 2], lab[i * 3 + 1]) : 0); traits[j].push(Math.max(Math.abs(lum[i + W] - lum[i - W]), i > 2 * W && i < W * (H - 2) ? Math.abs(lum[i + 2 * W] - lum[i]) : 0)); }
+    const force = traits.map((t) => { if (t.length < 25) return NaN; t.sort((a, b) => a - b); return t[Math.floor(t.length * 0.6)]; });
+    const ref = force.slice(0, nb >> 1).filter((v) => !Number.isNaN(v)).sort((a, b) => a - b), net = 0.45 * ref[ref.length >> 1]; if (!(net > 2)) return;
+    // crème ou jaune pâle, comme le bois : des tuiles rouges ou de l'ardoise un peu floues ne sont pas un mur
+    const creme = teintes.map((t) => { t.sort((a, b) => a - b); const v = t[t.length >> 1]; return v > 1.08 && v < 2; });
+    // une bande lisse d'un bout à l'autre du versant, dans sa moitié basse : l'enduit. Juste au-dessus, la gouttière et son ombre
+    let coupe = -1;
+    for (let j = nb * 0.4 | 0, suite = 0; j < nb; j++) { if (Number.isNaN(force[j])) continue; suite = force[j] < net && creme[j] ? suite + 1 : 0; if (suite === 6) { coupe = j; break; } }
+    if (coupe >= 0) { while (coupe > 0 && force[coupe - 1] < net && creme[coupe - 1]) coupe--; for (let t = 0; t < 8 && force[coupe - 1] < 1.5 * net; t++) coupe--; }
+    if (globalThis.DEBUG_AFFINAGE) console.error('mur', k, 'coupe', coupe, 'net', net.toFixed(1), force.map((v) => (Number.isNaN(v) ? '-' : v.toFixed(0))).join(' '));
+    if (coupe < 0) return;
+    let n = 0; for (let i = 0; i < W * H; i++) if (m.masque[i] && rang(i) >= coupe) { m.masque[i] = 0; n++; }
+    m.aire -= n;
+  });
+}
+
 // Modifie les masques. Rend, par versant, les morceaux de ligne trouvés [{ u0, u1, v }]
 export function finirEgout({ W, H, masques, reperes, lab, exclu, murs, ciel }) {
   const N = W * H, G = Math.max(W, H), B = Math.max(6, Math.round(G * 0.014)), qui = new Int8Array(N).fill(-1);

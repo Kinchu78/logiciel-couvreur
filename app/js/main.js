@@ -120,7 +120,7 @@ async function ouvrirChantier(id) {
   majTitre();
   majApercuPhoto();
   history.replaceState(null, '', `#${ch.id}`);
-  allerA(photo ? (ch.colorisId ? 'tuile' : 'pans') : 'photo');
+  allerA(photo ? (ch.colorisId && !decoupagePerime() ? 'tuile' : 'pans') : 'photo');
 }
 
 $('#btn-retour').addEventListener('click', async () => {
@@ -142,13 +142,16 @@ const etapeFaite = {
   metre: () => ch.pans.some((p) => num(p.largeurBas) > 0 && num(p.rampant) > 0),
   export: () => false,
 };
-function allerA(e) {
-  etape = e;
+function majEtapes() {
   $$('#etapes button').forEach((b) => {
-    b.classList.toggle('actif', b.dataset.etape === e);
-    b.classList.toggle('fait', b.dataset.etape !== e && etapeFaite[b.dataset.etape]());
+    b.classList.toggle('actif', b.dataset.etape === etape);
+    b.classList.toggle('fait', b.dataset.etape !== etape && etapeFaite[b.dataset.etape]());
     b.disabled = !photo && (b.dataset.etape === 'pans' || b.dataset.etape === 'tuile');
   });
+}
+function allerA(e) {
+  etape = e;
+  majEtapes();
   $$('.etape').forEach((d) => (d.hidden = d.dataset.etape !== e));
   if (pinceau.actif) finRetouche();
   window.scrollTo(0, 0);
@@ -201,7 +204,8 @@ $('#ch-photo').addEventListener('change', async (e) => {
     v.width = 160; v.height = Math.round(160 * c.height / c.width);
     v.getContext('2d').drawImage(c, 0, 0, v.width, v.height);
     ch.vignette = v.toDataURL('image/jpeg', 0.7);
-    for (const p of ch.pans) { p.coins = null; p.exclusions = []; p.masque = null; p.plan = null; p.estime = null; p.chantier = false; }
+    for (const p of ch.pans) { p.coins = null; p.exclusions = []; p.masque = null; p.plan = null; p.estime = null; p.chantier = false; p.retouche = false; }
+    ch.pansAvant = null;
     calques = null;
     sauver();
     majApercuPhoto();
@@ -251,12 +255,32 @@ function ouvrirPans() {
   zoneActive = -1;
   dimensionnerEditeur();
   majPanneauPan();
-  if (detectionAuto) {
+  majAvisDecoupage();
+  // nouvelle photo, ou découpage d'une version plus ancienne sans rien de fait à la main : tout se cherche tout seul
+  if (detectionAuto || (decoupagePerime() && !dejaRedecoupes.has(ch.id) && !ch.pans.some((p) => p.retouche || p.exclusions?.length || mesuree(p)))) {
+    if (detectionEnCours) return; // reprise dès que la recherche en cours est finie
     detectionAuto = false;
-    // premier essai sans toucher : toutes les faces si rien n'est encore saisi, sinon la face du milieu
-    if (ch.pans.every(panVide)) trouverToutesFaces(true);
-    else detecterToit(photo.width * 0.5, photo.height * 0.38, true);
+    dejaRedecoupes.add(ch.id);
+    trouverToutesFaces(true);
   }
+}
+
+// Découpage du toit trouvé par une ancienne version de l'appli : la nouvelle trouve souvent mieux
+const dejaRedecoupes = new Set(); // une seule reprise automatique par chantier et par ouverture de l'appli
+const decoupagePerime = () => ch.pans.some((p) => p.masque) && ch.decoupage !== detection.VERSION_DECOUPAGE;
+const mesuree = (p) => num(p.largeurBas) > 0 || num(p.rampant) > 0;
+
+// Sous la photo : proposer de refaire un vieux découpage déjà mesuré ou retouché, ou de revenir au précédent
+function majAvisDecoupage() {
+  const refaire = decoupagePerime() && !detectionEnCours, revenir = !refaire && !!ch.pansAvant && !detectionEnCours;
+  $('#avis-decoupage').hidden = !(refaire || revenir);
+  $('#avis-decoupage p').textContent = refaire
+    ? 'Ces faces ont été trouvées par une ancienne version de l\'appli. La nouvelle repère mieux le toit entier.'
+    : 'Le toit vient d\'être redécoupé.';
+  // la proposition se voit sans faire défiler ; le retour en arrière reste plus bas
+  if (refaire) $('#outils-detection').before($('#avis-decoupage')); else $('#etat-detection').after($('#avis-decoupage'));
+  $('#btn-redecouper').hidden = !refaire;
+  $('#btn-revenir').hidden = !revenir;
 }
 
 function dimensionnerEditeur() {
@@ -426,7 +450,7 @@ editeur.addEventListener('pointermove', (ev) => {
 const finGlisse = () => {
   if (pinceau.actif) { loupe.hidden = true; pinceau.terminer(); return; }
   if (!glisse) return;
-  glisse = null; loupe.hidden = true; calques = null; sauver();
+  glisse = null; loupe.hidden = true; calques = null; if (ch.pans[panActif]) ch.pans[panActif].retouche = true; sauver();
 };
 editeur.addEventListener('pointerup', finGlisse);
 editeur.addEventListener('pointercancel', finGlisse);
@@ -609,6 +633,7 @@ async function detecterToit(x, y, auto = false) {
     const pan = ch.pans[panActif];
     contours = { panId: pan.id, liste, index };
     appliquerContour(pan);
+    pan.retouche = !auto;
     etatDetection(auto
       ? 'Toit trouvé automatiquement. Si ce n\'est pas la bonne face, touchez « Trouver une face » puis la face. Vous pouvez ajuster les coins.'
       : 'Face trouvée. Ajustez les coins si besoin, ou essayez « Autre contour ».', true);
@@ -633,14 +658,43 @@ function appliquerContour(pan) {
 }
 
 // Un pan encore vide : ni contour, ni mesure
-const panVide = (p) => !p.masque && !num(p.largeurBas) && !num(p.rampant);
+const panVide = (p) => !p.masque && !mesuree(p);
+
+const SAISIES = ['largeurBas', 'largeurHaut', 'rampant', 'deduction', 'double', 'faitage'];
+const imageMasque = (url, W, H) => (url ? detection.dataURLVersMasque(url, W, H).catch(() => null) : null);
+
+// Les mesures déjà saisies suivent leur face : même endroit du toit, à peu près la même surface. Une face mesurée qui
+// n'a pas d'équivalent n'est pas recopiée au hasard : ses mesures fausseraient le métré.
+async function reprendreMesures(anciens, pans) {
+  const mesures = anciens.filter(mesuree);
+  if (!mesures.length) return 0;
+  const W = 200, H = Math.round(200 * photo.height / photo.width), nouveaux = await Promise.all(pans.map((p) => imageMasque(p.masque, W, H)));
+  let perdues = 0;
+  for (const a of mesures) {
+    const m = await imageMasque(a.masque, W, H);
+    let mieux = -1, part = 0;
+    if (m) nouveaux.forEach((n, k) => {
+      let deux = 0, un = 0;
+      for (let i = 0; i < W * H; i++) { if (m[i] && n[i]) deux++; if (m[i] || n[i]) un++; }
+      if (deux / un > part) { part = deux / un; mieux = k; }
+    });
+    // photo remplacée : les faces n'ont plus de contour, on suit l'ordre s'il y en a autant
+    if (!m && mesures.length === pans.length) { mieux = mesures.indexOf(a); part = 1; }
+    if (part < 0.6) { perdues++; continue; }
+    for (const c of SAISIES) if (a[c] !== undefined) pans[mieux][c] = a[c];
+    if (a.nom && !/^Face \d+$/.test(a.nom)) pans[mieux].nom = a.nom;
+  }
+  return perdues;
+}
 
 // Cherche toutes les faces du toit d'un coup et crée Face 1, Face 2…
 async function trouverToutesFaces(auto = false) {
   if (detectionEnCours) return;
   if (!auto && !ch.pans.every(panVide) && !confirm('Remplacer les faces déjà placées par celles trouvées automatiquement ?')) return;
   detectionEnCours = true;
-  let trouve = false;
+  majAvisDecoupage();
+  const chantier = ch, quitte = () => ch !== chantier || $('#vue-chantier').hidden; // chantier refermé pendant la recherche
+  let trouve = false, rate = false;
   try {
     await analyserPhoto();
     etatDetection('Recherche de toutes les faces du toit… 0 %');
@@ -649,23 +703,49 @@ async function trouverToutesFaces(auto = false) {
       etatDetection('Estimation de la taille des faces d\'après les tuiles…');
       await new Promise((r) => setTimeout(r, 20));
       const pans = pansDepuisFaces(photo, fs).map((p, k) => ({ ...nouveauPan(), nom: `Face ${k + 1}`, ...p }));
+      const anciens = ch.pans, perdues = pans.length && !quitte() ? await reprendreMesures(anciens, pans) : 0;
+      if (quitte()) return;
       if (pans.length) {
+        ch.pansAvant = anciens.some((p) => !panVide(p)) ? anciens : null;
+        ch.decoupage = fs.simplifie ? 0 : detection.VERSION_DECOUPAGE;
         ch.pans = pans; panActif = 0; zoneActive = -1; contours = { panId: null, liste: [], index: 0 };
-        calques = null; sauver(); majPanneauPan();
+        calques = null; sauver(); majEtapes();
+        if (etape === 'tuile') ouvrirTuile(); else if (etape === 'pans') majPanneauPan();
         trouve = true;
-        etatDetection(`${pans.length} face${pans.length > 1 ? 's' : ''} trouvée${pans.length > 1 ? 's' : ''}. Si une face n'est pas du toit (mur, cheminée…), choisissez-la puis « Supprimer ce pan ». `
+        etatDetection((fs.simplifie ? 'Recherche simplifiée : le téléphone n\'a pas pu charger la recherche complète. Vérifiez la connexion, fermez les autres applis, puis touchez « Trouver toutes les faces ». ' : '')
+          + (perdues ? 'Les faces ont changé : reprenez leurs mesures dans le Métré. ' : '')
+          + `${pans.length} face${pans.length > 1 ? 's' : ''} trouvée${pans.length > 1 ? 's' : ''}. Si une face n'est pas du toit (mur, cheminée…), choisissez-la puis « Supprimer ce pan ». `
           + (fs.panneaux ? 'Les panneaux solaires et fenêtres de toit restent en place. ' : '')
-          + 'Vous pouvez déjà voir le rendu : la taille des tuiles est estimée d\'après celles en place.', true);
+          + 'Vous pouvez déjà voir le rendu : la taille des tuiles est estimée d\'après celles en place.', !fs.simplifie && !perdues);
       }
     }
   } catch (e) {
     console.error(e);
+    rate = true;
   } finally {
     detectionEnCours = false;
+    if (!quitte()) majAvisDecoupage();
   }
-  // rien de sûr : on revient à la recherche d'une seule face
-  if (!trouve) detecterToit(photo.width * 0.5, photo.height * 0.38, true);
+  if (quitte()) {
+    dejaRedecoupes.delete(chantier.id);
+    if (ch && etape === 'pans') ouvrirPans();
+    return;
+  }
+  // rien de sûr : on revient à la recherche d'une seule face, sans toucher à ce qui est déjà placé
+  if (trouve) return;
+  if (ch.pans.some((p) => p.masque)) {
+    etatDetection(rate ? 'La recherche n\'a pas pu se faire sur ce téléphone : les faces en place sont gardées. Vérifiez la connexion, puis touchez « Trouver toutes les faces ».'
+      : 'Aucun toit trouvé avec certitude : les faces en place sont gardées.');
+  } else { ch.decoupage = detection.VERSION_DECOUPAGE; detecterToit(photo.width * 0.5, photo.height * 0.38, true); }
 }
+$('#btn-redecouper').addEventListener('click', () => trouverToutesFaces(true));
+$('#btn-revenir').addEventListener('click', () => {
+  // le chantier reste ensuite tel quel : on ne propose plus de le redécouper
+  ch.pans = ch.pansAvant; ch.pansAvant = null; ch.decoupage = detection.VERSION_DECOUPAGE;
+  panActif = 0; zoneActive = -1; calques = null; contours = { panId: null, liste: [], index: 0 };
+  for (const p of ch.pans) p.retouche = true;
+  sauver(); majEtapes(); majPanneauPan(); majAvisDecoupage(); etatDetection('');
+});
 
 $('#btn-toutes-faces').addEventListener('click', () => trouverToutesFaces());
 $('#btn-detecter').addEventListener('click', () => {
@@ -676,19 +756,19 @@ $('#btn-autre-contour').addEventListener('click', () => {
   const pan = ch.pans[panActif];
   if (contours.panId !== pan.id || contours.liste.length < 2) return;
   contours.index = (contours.index + 1) % contours.liste.length;
-  appliquerContour(pan);
+  appliquerContour(pan); pan.retouche = true;
   etatDetection(`Contour ${contours.index + 1} sur ${contours.liste.length}.`, true);
 });
 $('#btn-effacer-contour').addEventListener('click', () => {
   const pan = ch.pans[panActif];
-  pan.masque = null; calques = null; sauver(); majPanneauPan();
+  pan.masque = null; pan.retouche = true; calques = null; sauver(); majPanneauPan();
   etatDetection('Contour effacé : la face suit maintenant les coins placés à la main.');
 });
 
 // ---------- retouche au doigt ----------
 const pinceau = creerPinceau({
   photo: () => photo, pans: () => ch.pans, choisir: (i) => { panActif = i; }, redessiner: () => { dessinerEditeur(); $('#btn-pinceau-annuler').disabled = !pinceau.annulable; },
-  enregistrer: () => { calques = null; sauver(); }, couleur: (i) => COULEURS[i % COULEURS.length],
+  enregistrer: () => { calques = null; for (const p of ch.pans) p.retouche = true; sauver(); }, couleur: (i) => COULEURS[i % COULEURS.length],
   objet: async (couvert, x, y, mode) => {
     await detection.analyser(photo, clePhoto());
     return detection.objetTouche(photo, couvert, x, y, mode);
