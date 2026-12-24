@@ -6,6 +6,7 @@
 
 import { transformPan, homographie, inverse, appliquer } from './geom.js';
 import { profilTuile, motifTuile, eclairage, poserMotif, poserAretes } from './tuile-neuve.js';
+import { detourer } from './bords.js';
 import { geometriePose } from './pans.js';
 
 function rng(seed) {
@@ -247,9 +248,15 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
     for (let i = 0; i < N; i++) { const a = md[i * 4 + 3] / 255; if (a > couvre[i]) couvre[i] = a; if (a > 0.5) panIdx[i] = p; }
   }
   // bord adouci sur un pixel, pour ne pas voir d'escalier entre les tuiles neuves et la photo
-  const alpha = flouBoite(couvre, W, H, 1);
-  for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (alpha[i] > 0 && panIdx[i] < 0) { for (const j of [i - 1, i + 1, i - W, i + W, i - W - 1, i - W + 1, i + W - 1, i + W + 1]) if (couvre[j] > 0.5 && panIdx[j] >= 0) { panIdx[i] = -2 - panIdx[j]; break; } } }
-  for (let i = 0; i < N; i++) if (panIdx[i] < -1) panIdx[i] = -2 - panIdx[i];
+  // et vrai bord relu sur la photo (pas sur un chantier : les liteaux n'ont pas de bord franc)
+  const { alpha, fond } = detourer(src, couvre, flouBoite(couvre, W, H, 1), W, H, (i) => panIdx[i] >= 0 && !(pans[panIdx[i]].chantier && !(pans[panIdx[i]].plan || {}).echelle));
+  // le bord dépasse un peu le masque : chaque pixel du bord prend le versant de son voisin, de proche en proche
+  for (let t = 0; t < 8; t++) {
+    let reste = 0;
+    for (let y = 1; y < H - 1; y++) for (let x = 1; x < W - 1; x++) { const i = y * W + x; if (alpha[i] > 0 && panIdx[i] === -1) { for (const j of [i - 1, i + 1, i - W, i + W, i - W - 1, i - W + 1, i + W - 1, i + W + 1]) if (panIdx[j] >= 0) { panIdx[i] = -2 - panIdx[j]; reste++; break; } } }
+    if (!reste) break;
+    for (let i = 0; i < N; i++) if (panIdx[i] < -1) panIdx[i] = -2 - panIdx[i];
+  }
 
   // tuiles neuves, versant par versant
   const profil = profilTuile({ ...tuile, modeleId: tuile.id }, tex.mode), clarte = new Float32Array(N).fill(1), chantier = new Uint8Array(N);
@@ -292,7 +299,7 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   // exposition automatique : à mi-chemin (géométrique) entre la photo fabricant et la photo du toit
   const expoAuto = Math.min(Math.max(Math.sqrt((lumPhoto || lumTex) / lumTex), 0.55), 1.1);
   let relief = null;
-  return { W, H, src, moyenne, clarte, alpha, ratio, expoAuto, chantier, seed: hash(colorisId), relief: () => (relief ||= reliefDuToit(L, panIdx, pans, W, H)) };
+  return { W, H, src: fond, moyenne, clarte, alpha, ratio, expoAuto, chantier, seed: hash(colorisId), relief: () => (relief ||= reliefDuToit(L, panIdx, pans, W, H)) };
 }
 
 // Compose le rendu final avec les réglages { exposition, saturation, lumiere } (1 = neutre)

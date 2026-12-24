@@ -1,6 +1,8 @@
 import { compterTuiles } from './echelle.js';
 import { analyserVersants, toitParVersants, reperesVersants, calerBords, finirCiel, finirRestes, finirLisere, aretesVersants } from './versants.js';
 import { trierTuiles, ajusterCouleur } from './couleur.js';
+import { ajouterLiteaux, pixelsLiteaux, recollerVersants } from './liteaux.js';
+import { finirEgout, finirFaitage } from './egout.js';
 import { petitsToits } from './lucarnes.js';
 
 // Détection automatique d'une face de toit à partir d'un point touché sur la photo.
@@ -306,7 +308,7 @@ export async function chercherToutesFaces(photo, progression) {
   petit.getContext('2d').drawImage(photo, 0, 0, petit.width, petit.height);
   const w = petit.width, h = petit.height, totalP = w * h;
   try {
-    const carte = await carteToit(photo);
+    const carte = ajouterLiteaux(photo, await carteToit(photo), labImage);
     const faces = await facesParCarte(photo, petit, carte, progression);
     if (faces) return faces;
   } catch (e) { console.error('carte du toit indisponible', e); }
@@ -475,7 +477,7 @@ async function facesParCarte(photo, petit, carte, progression) {
   // pleine résolution
   const W = photo.width, H = photo.height, N = W * H, e = W / w;
   const ev = evaluateur(photo);
-  ev.carte = agrandirCarte(carte, W, H);
+  ev.carte = agrandirCarte(carte, W, H); ev.liteaux = pixelsLiteaux(carte, W, H);
   // zone permise : le toit principal, avec un peu de marge (le bord exact vient du contour, pas de la carte)
   const permis = new Uint8Array(N);
   {
@@ -550,8 +552,10 @@ async function facesParCarte(photo, petit, carte, progression) {
   await affinerFaces(photo, faces, ev);
   progression?.(0.93);
   // toit fini (pas un chantier, traité à part) : un versant = une face, avec sa pente et le sens de ses rangs
-  if (!faces.some((f) => f.chantier && f.proba >= 0.5)) {
-    try { return (await facesParVersants(photo, faces, ev.carte)) || faces; } catch (e) { console.error('versants indisponibles', e); }
+  // un chantier dont les liteaux sont bien vus, avec plusieurs versants, se traite pareil
+  const chantier = faces.some((f) => f.chantier && f.proba >= 0.5);
+  if (!chantier || ev.liteaux) {
+    try { const v = await facesParVersants(photo, faces, ev.carte, ev.liteaux); if (v && (!chantier || plusieursVersants(v))) return v; } catch (e) { console.error('versants indisponibles', e); }
   }
   return faces;
 }
@@ -572,22 +576,24 @@ async function profondeur(photo, [x0, y0, x1, y1]) {
 // Reprend le toit trouvé par les contours et le découpe en versants plans : chaque versant est recouvert jusqu'à ses
 // bords, sans les murs, les cheminées ni les fenêtres de toit. Rend des faces avec un « versant » : le rectangle du
 // versant vu en perspective, ses côtés (unité commune à tout le toit) et ses arêtes.
-async function facesParVersants(photo, faces, carte) {
+async function facesParVersants(photo, faces, carte, liteaux) {
   const W = photo.width, H = photo.height, N = W * H, U = new Uint8Array(N);
   let x0 = W, x1 = 0, y0 = H, y1 = 0, nu = 0;
   for (const f of faces) if (f.proba >= 0.5) for (let i = 0; i < N; i++) if (f.masque[i] && !U[i]) { U[i] = 1; nu++; }
+  if (liteaux) for (let i = 0; i < N; i++) if (liteaux[i] && !U[i]) { U[i] = 1; nu++; }
   // cadre : le toit de la carte et celui des contours, avec de la marge autour
   for (let i = 0; i < N; i++) if (U[i] || (faces.panneaux && faces.panneaux[i])) { const x = i % W, y = (i / W) | 0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
   if (nu < N * 0.004) return null;
   const mx = 0.2 * Math.max(x1 - x0, y1 - y0), cadre = [Math.max(0, x0 - mx), Math.max(0, y0 - mx), Math.min(W, x1 + 1 + mx), Math.min(H, y1 + 1 + mx)].map(Math.round);
   const P = await profondeur(photo, cadre);
-  const V = analyserVersants(P.d, P.w, P.h, carte, cadre, W, H);
+  let V = analyserVersants(P.d, P.w, P.h, carte, cadre, W, H);
   if (!V) return null;
   const pix = photo.getContext('2d').getImageData(0, 0, W, H).data, lab = labImage(pix, N), ciel = masqueCiel(pix, W, H);
+  if (liteaux) V = recollerVersants(V, lab, U, liteaux, W, H) || V;
   const panneaux = faces.panneaux || new Uint8Array(N);
   const ressemble = (m, ombre) => {
-    const st = statsTuiles(lab, m); if (!st) return () => false;
-    const ombree = (i) => memeTuileOmbre(lab, i, st) || ombrePortee(lab, i, st);
+    const st = statsTuiles(lab, m); if (!st) return (i) => !!liteaux && !!liteaux[i];
+    const ombree = (i) => (liteaux && liteaux[i]) || memeTuileOmbre(lab, i, st) || ombrePortee(lab, i, st);
     return ombre ? ombree : (i) => distTuile(lab, i, st) < 2.2 || ombree(i);
   };
   const T = toitParVersants({ U, panneaux, ciel, lab, carte, W, H, V, ressemble });
@@ -601,8 +607,10 @@ async function facesParVersants(photo, faces, carte) {
   finirLisere({ W, H, masques: T.masques, ciel, lab });
   // bords au pixel près, d'après les couleurs de cette photo
   const avant = T.masques.map((m) => Uint8Array.from(m.masque));
-  ajusterCouleur({ W, H, masques: T.masques, tri: trierTuiles({ lab, carte, W, H, cadre }), carte, exclu: T.exclu, ciel, panneaux,
+  ajusterCouleur({ W, H, liteaux, masques: T.masques, tri: trierTuiles({ lab, carte, W, H, cadre }), carte, exclu: T.exclu, ciel, panneaux,
     tuile: (k) => ressemble(avant[k]), ombre: (k) => ressemble(avant[k], true) });
+  finirFaitage({ W, H, masques: T.masques, reperes, ciel });
+  finirEgout({ W, H, masques: T.masques, reperes, lab, exclu: T.exclu, murs: T.murs, ciel });
   const aretes = aretesVersants({ W, H, masques: T.masques, lignes: T.lignes, regle: T.regle, ciel, reperes });
   const toit = new Uint8Array(N);
   for (const m of T.masques) for (let i = 0; i < N; i++) if (m.masque[i]) toit[i] = 1;
@@ -616,12 +624,18 @@ async function facesParVersants(photo, faces, carte) {
   const out = [];
   T.masques.forEach((m, k) => {
     const q = reperes[k]; if (m.aire < N * 0.0015) return;
-    out.push({ masque: m.masque, aire: m.aire, proba: 0.9, etroit: false, mesures: null, chantier: false,
+    let bois = 0; if (liteaux) for (let i = 0; i < N; i++) if (m.masque[i] && liteaux[i]) bois++;
+    out.push({ masque: m.masque, aire: m.aire, proba: 0.9, etroit: false, mesures: null, chantier: bois > 0.12 * m.aire,
       versant: q.coins && { coins: q.coins, L: q.L, R: q.R, focale: q.f, haut: q.haut, cote, lucarnes: lucarnes[k], aretes: aretes.filter((a) => a.versant === k).map(({ type, p, q: b, dp, dq, long, nx, ny, bord }) => ({ type, p, q: b, dp, dq, long, nx, ny, bord })) } });
   });
   if (!out.length) return null;
   if (faces.panneaux) out.panneaux = faces.panneaux;
   return out;
+}
+
+// Au moins deux vrais versants : les autres ne sont pas que des miettes à côté du plus grand
+function plusieursVersants(v) {
+  const a = v.filter((f) => f.versant).map((f) => f.aire).sort((p, q) => q - p); return a.slice(1).reduce((s, x) => s + x, 0) > 0.25 * a[0];
 }
 
 // Soleil à gauche (-1) ou à droite (1) : le côté des versants les plus clairs

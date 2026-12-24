@@ -1,9 +1,9 @@
 // Tri fin tuile / pas tuile, pixel par pixel : la carte « toit » apprise (256 × 256) dit à peu près où est le toit ; les
 // couleurs de cette photo-là disent exactement où il s'arrête (gouttière, façade, joue de lucarne, souche, ciel).
 
-const NL = 26, NC = 32, casier = (L, a, b) => (Math.min(NL - 1, Math.max(0, L / 4 | 0)) * NC + Math.min(NC - 1, Math.max(0, (a + 64) / 4 | 0))) * NC + Math.min(NC - 1, Math.max(0, (b + 64) / 4 | 0));
+export const NL = 26, NC = 32, casier = (L, a, b) => (Math.min(NL - 1, Math.max(0, L / 4 | 0)) * NC + Math.min(NC - 1, Math.max(0, (a + 64) / 4 | 0))) * NC + Math.min(NC - 1, Math.max(0, (b + 64) / 4 | 0));
 
-function lisser(h) { // [1 2 1] sur chaque axe
+export function lisser(h) { // [1 2 1] sur chaque axe
   let s = h;
   for (const [pas, n] of [[1, NC], [NC, NC], [NC * NC, NL]]) {
     const d = new Float32Array(s.length);
@@ -66,7 +66,7 @@ function ouvrir(L, W, H, m) {
 // Bords des faces remis à leur place d'après ce tri : ce qui dépasse sur la gouttière, la façade ou une joue est rendu à
 // la photo ; les tuiles oubliées contre une face (petit toit de lucarne, tour de fenêtre, rive) sont recouvertes.
 // tuile(k), ombre(k) : fonctions (i) → vrai si le pixel a la couleur des tuiles de la face k, en plein jour ou à l'ombre
-export function ajusterCouleur({ W, H, masques, tri, carte, exclu, ciel, panneaux, tuile, ombre }) {
+export function ajusterCouleur({ W, H, masques, tri, carte, exclu, ciel, panneaux, tuile, ombre, liteaux }) {
   if (tri.surete < 0.8) return;
   const N = W * H, T = Math.max(W, H), { S } = tri, L = new Int16Array(N).fill(-1);
   masques.forEach((m, k) => { for (let i = 0; i < N; i++) if (m.masque[i]) L[i] = k; });
@@ -74,7 +74,7 @@ export function ajusterCouleur({ W, H, masques, tri, carte, exclu, ciel, panneau
   // 1. ce qui dépasse, depuis le bord
   const sombres = masques.map((m, k) => ombre(k)), claires = masques.map((m, k) => tuile(k));
   let front = [];
-  const sort = (i) => L[i] >= 0 && S[i] < 0.4 && (S[i] < -1.5 || !sombres[L[i]](i));
+  const sort = (i) => L[i] >= 0 && !(liteaux && liteaux[i]) && S[i] < 0.4 && (S[i] < -1.5 || !sombres[L[i]](i));
   const rogner = () => {
     front = [];
     for (let i = 0; i < N; i++) if (!bord(i) && sort(i) && voisins.some((v) => L[i + v] < 0)) front.push(i);
