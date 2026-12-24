@@ -27,7 +27,10 @@ cd app && python3 -m http.server 8080
 - `js/tuile-neuve.js` : dessin des tuiles en relief (plate, écaille, à onde, à côtes, losangée), faîtières et noues
 - `js/versants.js` : versants du toit (pente, orientation, sens des rangs, bords droits)
 - `js/couleur.js` : tri tuile / pas tuile au pixel près (gouttière, façade, joues de lucarne)
-- `js/lucarnes.js` : petits toits des lucarnes (croupe ou toit simple) posés en relief sur le grand versant
+- `js/bords.js` : bord du toit au pixel près sur la photo, et plus de liseré d'anciennes tuiles autour
+- `js/egout.js` : égout droit au-dessus de la gouttière, faîtage sans les cheminées ni les arbres qui dépassent
+- `js/liteaux.js` : liteaux à nu (toit en chantier) reconnus à leur dessin, versants recollés derrière un échafaudage
+- `js/lucarnes.js` : petits toits des lucarnes (croupe, toit simple ou fronton) posés en relief sur le grand versant
 - `js/pans.js` : des faces trouvées aux pans du chantier, et leur géométrie de pose
 - `js/pinceau.js` : retouche au doigt (un toucher : `objetTouche` de detection.js ; un trait : peinture directe)
 - `js/geom.js` : homographies
@@ -127,9 +130,17 @@ cd app && python3 -m http.server 8080
   dans l'espace, puis on essaie des croupes et des toits simples de plusieurs hauteurs et pentes. La forme gardée est celle dont
   les arêtes se voient le mieux dans les tuiles en place. Il faut aussi de l'ombre sous l'égout, des tuiles des deux côtés et une façade
   à la bonne largeur ; si le doute est trop fort, rien n'est dessiné et les tuiles du versant continuent. Les joues couleur
-  de tuiles restent comme sur la photo. Lucarnes à fronton (deux pans vers les côtés) : pas encore de relief.
+  de tuiles restent comme sur la photo.
+- Lucarnes à fronton (`frontons`) : de face, seul le pignon se voit, il n'y a rien à dessiner. Vue de côté, la forme du pignon
+  (deux rampants de même pente) donne le petit pan visible, posé avec son faîtage et sa noue.
+- `ajouterLiteaux` et `marquer` (`js/liteaux.js`) : la carte « toit », apprise sur des maisons finies, voit mal les liteaux. Ils sont
+  ajoutés d'après leur couleur et leurs traits tous dans le même sens. `recollerVersants` : un échafaudage coupe la profondeur
+  en faux versants ; sur un vrai versant, tous les rangs fuient vers un même point, ce qui permet de recoller les morceaux.
+- `finirFaitage` et `finirEgout` (`js/egout.js`) : derniers réglages du haut et du bas de chaque versant, d'après les couleurs.
+- `detourer` (`js/bords.js`), au moment du rendu : la photo est lue en travers du bord pour trouver où la tuile s'arrête vraiment.
+  Le mélange de couleurs du bord est refait avec la nouvelle tuile, et la teinte des anciennes est retirée du fond.
 - Un petit morceau à peine tourné par rapport au grand versant voisin (moins de 27°) est une erreur de profondeur : il suit le grand.
 - `echelleVersants` (`js/echelle.js`) : taille des tuiles en place dans chaque plan redressé, donc taille des tuiles neuves.
   Si le couvreur saisit une mesure, elle met tout le toit à l'échelle.
-- Un toit en chantier (liteaux à nu) garde son propre calcul ; un plan mal deviné revient aux coins de la face.
+- Un toit en chantier (liteaux à nu) à un seul versant garde son propre calcul ; un plan mal deviné revient aux coins de la face.
 - `sw.js` garde les modèles dans un cache à part (`MODELES`), pour ne pas les retélécharger à chaque version.

@@ -221,44 +221,65 @@ export function estimerDimensions(photo, pan, masque) {
   return { rampant: r(rampant), largeurBas: r(largeurBas), largeurHaut: largeurHaut ? r(largeurHaut) : null, ancienne: plate ? 'plate' : 'mecanique', colonnesUtilisees: colonnes, ...n };
 }
 
-// Échelle d'un toit découpé en versants : combien de mètres vaut l'unité de longueur commune à tous ses versants.
-// Les colonnes de tuiles (22 cm à emboîtement, 17 cm plate) et les rangs comptés sur chaque versant votent, avec un
 // Échelle (mètres par unité) des versants redressés (versants.js). Dans le plan d'un versant, les tuiles en place ont
 // partout la même taille : on cherche la taille d'unité pour laquelle les colonnes et les rangs d'une tuile courante
 // (à emboîtement ou plate) retombent sur le dessin répété de la photo. Même sorte de tuile sur tout le toit ; chaque
 // versant peut s'écarter de l'échelle commune, car la profondeur devinée d'un versant à l'autre n'est pas exacte.
-// photo : canvas ; versants : [{ coins, L, R, masque, aire }] → { echelles (une par versant), ancienne, surete }
-const TUILES_COURANTES = { mecanique: [0.215, 0.345, 0.13, 0.07], plate: [0.17, 0.105, 0.08, 0.14] };
+// La pente devinée sur la photo est souvent fausse de 10 ou 20 degrés : le rampant est alors trop long (ou trop court)
+// par rapport à la largeur, et les tuiles neuves trop hautes. « pli » corrige ce rapport : il est lu sur les tuiles en
+// place quand on voit à la fois leurs rangs et leurs joints, sinon il vient de la pente habituelle de ce genre de toit.
+// photo : canvas ; versants : [{ coins, L, R, focale, haut, masque, aire, lucarnes }]
+// → { echelles, plis (un par versant : largeur = L × echelle, rampant = R × echelle × pli), ancienne, surete }
+const TUILES_COURANTES = { mecanique: [0.215, 0.345, 0.13, 0.07], plate: [0.17, 0.1, 0.08, 0.14] };
+const PENTES = { mecanique: [30, 50], plate: [42, 58] };
 export function echelleVersants(photo, versants) {
   const W = photo.width, H = photo.height, d = photo.getContext('2d').getImageData(0, 0, W, H).data;
   const grand = Math.max(...versants.map((v) => v.aire)), PAS = 0.02;
   const Rm = versants.find((v) => v.aire === grand).R;
   // un plan bien plus grand que le versant principal est un plan mal deviné (vu trop en biais) : écarté, échelle 0
   const bon = (v) => v.R < 3.2 * Rm && v.R > 0;
-  const vs = versants.map((v) => ({ v, poids: bon(v) ? Math.sqrt(v.aire / grand) : 0, axes: bon(v) && v.aire > 0.04 * grand ? [true, false].map((col) => { const a = repetition(d, W, H, v, col, Rm); return a && { ...a, col }; }).filter(Boolean) : [] }));
-  const tot = Math.max(0.8, vs.reduce((s, q) => s + (q.axes.length ? q.poids : 0), 0));
-  const k0 = Math.log(1.2 / Rm), nk = Math.ceil(Math.log(20) / PAS), marge = Math.round(0.8 / PAS);
+  const vs = versants.map((v) => { const vu = bon(v) && v.aire > 0.04 * grand; return { v, poids: bon(v) ? Math.sqrt(v.aire / grand) : 0, col: vu ? repetition(d, W, H, v, true, Rm) : null, rang: vu ? repetition(d, W, H, v, false, Rm) : null }; });
+  const tot = Math.max(0.8, vs.reduce((s, q) => s + (q.col || q.rang ? q.poids : 0), 0));
+  // i : échelle des largeurs ; e : décalage de l'échelle du rampant (pli)
+  const k0 = Math.log(1.2 / Rm), nk = Math.ceil(Math.log(30) / PAS), marge = Math.round(0.8 / PAS), libre = Math.round(0.8 / PAS), n = nk + 2 * marge;
   let best = null;
   for (const ancienne of ['mecanique', 'plate']) {
     const [tc, tr, sc, sr] = TUILES_COURANTES[ancienne];
     // note de chaque versant pour chaque échelle ; la largeur et le pureau exacts de l'ancienne tuile sont inconnus
-    const notes = vs.map(({ axes }) => { const n = new Float32Array(nk + 2 * marge); for (let i = 0; i < n.length; i++) { const e = Math.exp(k0 + (i - marge) * PAS); for (const a of axes) { let m = 0; for (let q = -2; q <= 2; q += 0.4) m = Math.max(m, peigne(a, (a.col ? tc : tr) * Math.exp(q * (a.col ? sc : sr)) / e) - 0.04 * q * q); n[i] += (a.col ? 1 : 0.7) * m; } } return n; });
+    const lire = (axe, t, st, de, m) => { const r = new Float32Array(m); if (axe) for (let i = 0; i < m; i++) { const e = Math.exp(k0 + (i - de) * PAS); for (let q = -2; q <= 2; q += 0.4) r[i] = Math.max(r[i], peigne(axe, t * Math.exp(q * st) / e) - 0.05 * q * q); } return r; };
+    const notes = vs.map(({ v, col, rang }) => {
+      const C = lire(col, tc, sc, marge, n), Q = lire(rang, tr, sr, marge + libre, n + 2 * libre), note = new Float32Array(n), pli = new Int16Array(n), p0 = Math.log(pliHabituel(v, W, H, PENTES[ancienne])) / PAS;
+      for (let i = 0; i < n; i++) { let m = -9; for (let e = -libre; e <= libre; e++) { const t = Q[i + libre + e] - 0.12 * ((e - p0) * PAS / 0.3) ** 2; if (t > m) { m = t; pli[i] = e; } } note[i] = C[i] + m; }
+      return { note, pli };
+    });
     for (let i = 0; i < nk; i++) {
-      let s = 0; const ecarts = [];
-      for (const [j, { v, poids, axes }] of vs.entries()) {
-        let m = axes.length ? notes[j][i + marge] : 0, o = 0;
-        if (axes.length) for (let q = -marge; q <= marge; q++) { const t = notes[j][i + marge + q] - 0.12 - 0.6 * (q * PAS) ** 2; if (t > m) { m = t; o = q; } }
-        const e = Math.exp(k0 + (i + o) * PAS); ecarts.push(bon(v) ? e : 0);
+      let s = 0; const ecarts = [], plis = [];
+      for (const [j, { v, poids, col, rang }] of vs.entries()) {
+        let m = notes[j].note[i + marge], o = 0;
+        if (col || rang) for (let q = -marge; q <= marge; q++) { const t = notes[j].note[i + marge + q] - 0.12 - 0.6 * (q * PAS) ** 2; if (t > m) { m = t; o = q; } }
+        const e = Math.exp(k0 + (i + o) * PAS), k = Math.exp(notes[j].pli[i + marge + o] * PAS), ramp = e * k * v.R; ecarts.push(bon(v) ? e : 0); plis.push(k);
         s += poids / tot * m;
         // garde-fou : le rampant d'une maison fait le plus souvent entre 3 et 10 m
-        if (poids && v.aire === grand) s -= 1.2 * Math.max(0, Math.log(3.5 / (e * v.R)));
-        if (v.aire > 0.3 * grand) s -= poids / tot * Math.min(1.5, 0.13 * (Math.log(e * v.R / 5.5) / 0.5) ** 2 + 0.05 * Math.max(0, Math.log(e * v.L / 16) / 0.5) ** 2);
+        if (poids && v.aire === grand) s -= 1.2 * Math.max(0, Math.log(3.5 / ramp));
+        if (v.aire > 0.3 * grand) s -= poids / tot * Math.min(1.5, 0.13 * (Math.log(ramp / 5.5) / 0.5) ** 2 + 0.05 * Math.max(0, Math.log(e * v.L / 16) / 0.5) ** 2 + 0.12 * Math.max(0, Math.log(6 / (e * v.L)) / 0.5) ** 2);
+        // une lucarne ordinaire fait entre 1,2 m et 2,2 m de large à l'égout, une grande lucarne à deux fenêtres un peu plus
+        const lu = v.lucarnes || []; for (const l of lu) { const [c, t] = l.faces.length > 1 || l.aretes.some((a) => a.type === 'aretier') ? [1.6, 0.3] : [2.4, 0.4]; s -= poids / tot * Math.min(0.8, 0.12 * (Math.log(e * l.faces[l.faces.length - 1].L / c) / t) ** 2) / lu.length; }
       }
       if (ancienne === 'plate') s -= 0.03;
-      if (!best || s > best.surete) best = { surete: s, echelles: ecarts, ancienne };
+      if (!best || s > best.surete) best = { surete: s, echelles: ecarts, plis, ancienne };
     }
   }
   return best;
+}
+
+// Rapport attendu entre le vrai rampant et le rampant deviné : 1 quand la pente devinée est celle d'un toit ordinaire
+function pliHabituel(v, W, H, [mini, maxi]) {
+  const T = homographie([[0, 0], [v.L, 0], [v.L, v.R], [0, v.R]], v.coins), f = v.focale || v.f; if (!T || !f || !v.haut) return 1;
+  const col = (k) => [(T[k] - W / 2 * T[6 + k]) / f, (T[3 + k] - H / 2 * T[6 + k]) / f, T[6 + k]], scal = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], unite = (a) => { const l = Math.hypot(...a) || 1; return a.map((x) => x / l); };
+  const a = col(0), b = col(1), c = col(2), s = unite(b), u = unite([0, 1, 2].map((i) => c[i] + a[i] * v.L / 2 + b[i] * v.R / 2)), sh = scal(s, v.haut), pente = Math.asin(Math.min(1, Math.max(-1, -sh))) * 180 / Math.PI;
+  const but = Math.min(maxi, Math.max(mini, pente)) * Math.PI / 180, e = unite(s.map((x, i) => x - sh * v.haut[i])), t = e.map((x, i) => x * Math.cos(but) - v.haut[i] * Math.sin(but));
+  const vue = (w) => Math.sqrt(Math.max(0.01, 1 - scal(w, u) ** 2)); // part de la longueur que l'on voit
+  return Math.min(1.8, Math.max(0.5, vue(s) / vue(t)));
 }
 
 // Dessin répété d'un versant le long de ses rangs (col) ou de sa pente : autocorrélation dans le plan redressé

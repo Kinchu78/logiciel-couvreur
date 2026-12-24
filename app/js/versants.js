@@ -6,7 +6,7 @@
 const med = (t) => { if (!t.length) return 0; const s = Float32Array.from(t).sort(); return s[s.length >> 1]; };
 
 // Ajuste a·x + b·y + c (moindres carrés pondérés par « garde ») ; idx : liste de points
-function ajuster(D, w, idx, plan = null, tau = 0) {
+export function ajuster(D, w, idx, plan = null, tau = 0) {
   let n = 0, sx = 0, sy = 0, sd = 0, sxx = 0, sxy = 0, syy = 0, sxd = 0, syd = 0;
   for (const i of idx) {
     const x = i % w, y = (i / w) | 0, d = D[i];
@@ -51,7 +51,7 @@ function composante(m, w, h, dep, marque, num) {
 
 // Normale (dans le repère de l'appareil photo) du plan a·x + b·y + c : la profondeur estimée est l'inverse de
 // la distance, donc le plan a pour normale (f·a, f·b, valeur au centre de la photo).
-const normale = ([a, b, c], cam) => {
+export const normale = ([a, b, c], cam) => {
   const v = [cam.f * a, cam.f * b, a * cam.cx + b * cam.cy + c], l = Math.hypot(...v) || 1;
   return [v[0] / l, v[1] / l, v[2] / l];
 };

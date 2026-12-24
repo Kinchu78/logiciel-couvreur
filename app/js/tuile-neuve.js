@@ -5,21 +5,31 @@
 
 const doux = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 
-// Forme de la tuile d'après le modèle du catalogue
+// Forme de la tuile d'après le modèle du catalogue, relevée sur les photos des fabricants
 export function profilTuile(tuile, mode) {
-  const nom = `${tuile.modeleId || ''} ${tuile.nom || ''}`.toLowerCase();
+  const nom = `${tuile.modeleId || ''} ${tuile.nom || ''}`.toLowerCase(), teinte = `${tuile.coloris || ''}`.toLowerCase();
   const l = (Number(tuile.largeurUtile) || 20) / 100, p = (Number(tuile.pureau) || 30) / 100;
   let forme;
   if (/ecaille|écaille/.test(nom)) forme = 'ecaille';
   else if (/losang|1mo\b|montchanin/.test(nom)) forme = 'losange';
-  else if (/panne|alegra|santenay|vhv|volnay|1vpv/.test(nom)) forme = 'onde';
-  else if (/tradi|1tcu|universelle|fleurie|1cn|nuits|tempete|tempête/.test(nom)) forme = 'cote';
+  else if (/alegra/.test(nom)) forme = 'rouleau';
+  else if (/panne|santenay|vhv|volnay|1vpv/.test(nom)) forme = 'onde';
+  else if (/fleurie|1cn|nuits|tempete|tempête/.test(nom)) forme = 'nervure';
+  else if (/tradi|1tcu|universelle/.test(nom)) forme = 'cote';
+  else if (/ultima/.test(nom)) forme = 'striee';
   else if (tuile.famille === 'plate' || p < 0.13) forme = 'plate';
-  else if (/actua|nueva|elfino|ultima|elys|rully|giverny/.test(nom)) forme = 'grande';
+  else if (/actua|nueva|elfino|elys|rully|giverny/.test(nom)) forme = 'grande';
   else forme = p > 0.2 ? 'onde' : 'plate';
-  const droit = forme === 'onde' || forme === 'cote' || (forme === 'losange' && mode !== 'croise');
-  return { forme, l, p, decal: droit ? 0 : 0.5, ep: { plate: 0.014, ecaille: 0.014, grande: 0.02, onde: 0.026, cote: 0.024, losange: 0.024 }[forme] };
+  const droit = ['onde', 'rouleau', 'nervure', 'cote', 'striee'].includes(forme) || (forme === 'losange' && mode !== 'croise');
+  // émail et engobe brillants renvoient le ciel ; la terre cuite naturelle presque pas
+  const brillant = /mail|satin|brillant|titane/.test(teinte) ? 0.5 : /ardois|anthrac|noir|gris|engob|amarante|aubergine|havane|brun/.test(teinte) ? 0.22 : 0.07;
+  return { forme, l, p, decal: droit ? 0 : 0.5, brillant, ep: { plate: 0.013, ecaille: 0.013, grande: 0.018, striee: 0.018, onde: 0.024, rouleau: 0.022, nervure: 0.022, cote: 0.022, losange: 0.022 }[forme] };
 }
+
+// Bosse arrondie autour de c (en part de largeur), plus raide d'un côté que de l'autre
+const bosse = (x, c, g, d) => { let e = x - c; e -= Math.round(e); const t = e < 0 ? e / g : e / d; return Math.abs(t) < 1 ? (0.5 + 0.5 * Math.cos(Math.PI * t)) : 0; };
+// Nervure pressée : flancs raides et dessus plat
+const cordon = (x, c, large) => { let e = Math.abs(x - c); e = Math.min(e, 1 - e); return 1 - doux(0.55 * large, large, e); };
 
 // Hauteur (m) au point u (le long du rang), y (vers le faîtage, 0 = nez d'un rang)
 function hauteur({ forme, l, p, decal, ep }, u, y) {
@@ -27,25 +37,24 @@ function hauteur({ forme, l, p, decal, ep }, u, y) {
   const place = (rang) => { const v = u / l + ((((rang % 2) + 2) % 2) ? decal : 0); return v - Math.floor(v); };
   let x = place(i);
   if (forme === 'ecaille') {
-    const r = l / 2, d = (x - 0.5) * l, c = Math.min(p * 0.98, r - Math.sqrt(Math.max(0, r * r - d * d)));
-    let z = 0;
-    if (dv < c) { i -= 1; dv += p; x = place(i); const d2 = (x - 0.5) * l, c2 = Math.min(p * 0.98, r - Math.sqrt(Math.max(0, r * r - d2 * d2))); if (dv < c2) { i -= 1; dv += p; x = place(i); } z = 0; }
-    const bord = Math.min(x, 1 - x) * l;
-    return z + ep * (1 - dv / (2.4 * p)) - 0.006 * (1 - doux(0, 0.003, bord));
+    const r = l / 2, rond = (t) => { const d = (t - 0.5) * l; return Math.min(p * 0.98, r - Math.sqrt(Math.max(0, r * r - d * d))); };
+    for (let k = 0; k < 2 && dv < rond(x); k++) { i -= 1; dv += p; x = place(i); }
+    return ep * (1 - dv / (2.4 * p)) - 0.005 * (1 - doux(0, 0.002, Math.min(x, 1 - x) * l));
   }
-  const a = Math.min(x, 1 - x) * l; // distance au joint de côté
-  let z = ep * (1 - dv / p) - 0.004 * (1 - doux(0, 0.006, dv)); // nez légèrement arrondi
-  if (forme === 'plate') z += 0.0015 * (1 - (2 * x - 1) ** 2) - 0.009 * (1 - doux(0.0008, 0.003, a));
-  else if (forme === 'grande') z += -0.012 * (1 - doux(0.0015, 0.005, a));
-  else if (forme === 'onde') {
-    const w = 0.5 + 0.5 * Math.cos(2 * Math.PI * (x - 0.16)), A = Math.min(0.045, 0.2 * l);
-    z += A * Math.pow(w, 1.35) - 0.005 * (1 - doux(0.001, 0.005, a));
-  } else {
-    // à côtes et losangée : fond plat, bourrelet de côté qui recouvre la voisine
-    const cote = (c, large, haut) => { const d = Math.abs(x - c) / large; return d < 1 ? haut * Math.sqrt(1 - d * d) : 0; };
-    z += cote(0.09, 0.09, 0.022) - 0.004 * (1 - doux(0.001, 0.004, Math.abs(x - 0.19) * l));
-    if (forme === 'cote') z += cote(0.59, 0.075, 0.015);
-    else { const d = Math.abs(x - 0.59) / 0.31 + Math.abs(dv / p - 0.5) / 0.42; if (d < 1) z += 0.016 * Math.min(1, 1.6 * (1 - d)) + 0.003; }
+  const a = Math.min(x, 1 - x) * l, v = dv / p; // a : distance au joint de côté
+  let z = ep * (1 - v) - 0.004 * (1 - doux(0, 0.006, dv)); // nez légèrement arrondi
+  const joint = (creux, large) => { z -= creux * (1 - doux(0.25 * large, large, a)); };
+  if (forme === 'plate') { z += 0.0015 * (1 - (2 * x - 1) ** 2); joint(0.007, 0.0016); }
+  else if (forme === 'grande') joint(0.009, 0.0022);
+  else if (forme === 'striee') { z += 0.003 * cordon((x * 13) % 1, 0.5, 0.42); joint(0.009, 0.0022); }
+  else if (forme === 'onde') { z += Math.min(0.04, 0.18 * l) * bosse(x, 0.14, 0.4, 0.6) ** 1.25; joint(0.004, 0.002); }
+  else if (forme === 'rouleau') { z += 0.032 * bosse(x, 0.8, 0.24, 0.17); joint(0.006, 0.002); }
+  else if (forme === 'nervure') { z += 0.02 * bosse(x, 0.075, 0.09, 0.1) ** 0.7 * (1 + 0.35 * (1 - doux(0, 0.12, v))); joint(0.004, 0.0015); }
+  else if (forme === 'cote') { z += 0.017 * cordon(x, 0.055, 0.07) + 0.012 * cordon(x, 0.54, 0.055 + 0.07 * doux(0.55, 0.85, v)); joint(0.004, 0.0015); }
+  else {
+    // losangée : deux nervures le long du joint, un losange étroit au milieu, un autre coupé par le nez
+    z += 0.015 * cordon(x, 0.05, 0.05) + 0.011 * cordon(x, 0.93, 0.035); joint(0.004, 0.0015);
+    for (const [cv, hx, hv, h] of [[0.56, 0.085, 0.19, 0.016], [0.02, 0.06, 0.13, 0.012]]) { const t = Math.abs(x - 0.5) / hx + Math.abs(v - cv) / hv; if (t < 1) z += h * Math.min(1, 1.5 * (1 - t)); }
   }
   return z;
 }
@@ -77,9 +86,12 @@ export function motifTuile(prof, vue, soleil) {
     // ombre portée (bord un peu doux)
     let ombre = 1; const z1 = z + 0.0012;
     for (let k = 1; k <= 26; k++) { const s = k * 0.0042, q = lire(u + su / sz * s, y + sy / sz * s) - z1 - s; if (q > 0) { ombre = Math.min(ombre, Math.max(0, 1 - q / 0.0035)); if (!ombre) break; } if (z1 + s > zm) break; }
-    const c = mod(Math.floor(y / dy), h) * w + mod(Math.floor(u / du), w), creux = Math.min(1.1, Math.max(0.35, 1 + (z - lisse[c]) / 0.03));
+    const c = mod(Math.floor(y / dy), h) * w + mod(Math.floor(u / du), w), creux = Math.min(1.1, Math.max(0.42, 1 + (z - lisse[c]) / 0.028));
     const ciel = (0.5 + 0.5 / n) * creux;
-    d[j * w + i] = 0.42 * ciel + 0.58 * lam * ombre / Math.max(0.35, sz);
+    // reflet : le ciel, plus fort en vue rasante, et une lueur du soleil
+    const nv = Math.max(0, (-gx * vu - gy * vy + vz) / n), hu = su + vu, hy = sy + vy, hz = sz + vz, nh = Math.max(0, (-gx * hu - gy * hy + hz) / n / Math.hypot(hu, hy, hz));
+    const reflet = prof.brillant * creux * (0.25 + 1.6 * (1 - nv) ** 4 + 1.3 * nh ** 24 * ombre);
+    d[j * w + i] = 0.48 * ciel + 0.52 * lam * ombre / Math.max(0.35, sz) + reflet;
   }
   let m = 0; for (const v of d) m += v; m /= d.length;
   for (let i = 0; i < d.length; i++) d[i] /= m;
@@ -114,11 +126,15 @@ export function lireMotif(M, X, Y, ax, ay, bx, by) {
   return s / n;
 }
 
-// Petit écart de clarté d'une tuile à l'autre (une seule teinte, mais pas un papier peint)
-export function nuance(M, X, Y) {
-  const r = Math.floor(Y / M.p), c = Math.floor(X / M.l + ((r & 1) ? M.decal : 0));
-  let h = Math.imul(r ^ 0x9e37, 374761393) ^ Math.imul(c ^ 0x79b9, 668265263); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
+// Nombre au hasard (-1 à 1), toujours le même pour une même tuile
+function hasard(a, b, sel = 0) {
+  let h = Math.imul(a ^ 0x9e37, 374761393) ^ Math.imul(b ^ 0x79b9, 668265263) ^ Math.imul(sel, 1442695041); h = Math.imul(h ^ (h >>> 13), 1274126177); h ^= h >>> 16;
   return ((h >>> 0) / 4294967295 - 0.5) * 2;
+}
+// Le même, adouci entre deux points : ondulation lente d'un rang, grain de la terre cuite
+function onduler(x, y, sel) {
+  const a = Math.floor(x), b = Math.floor(y); let u = x - a, v = y - b; u = u * u * (3 - 2 * u); v = v * v * (3 - 2 * v);
+  return (hasard(a, b, sel) * (1 - u) + hasard(a + 1, b, sel) * u) * (1 - v) + (hasard(a, b + 1, sel) * (1 - u) + hasard(a + 1, b + 1, sel) * u) * v;
 }
 
 const unite = (v) => { const l = Math.hypot(...v) || 1; return v.map((x) => x / l); };
@@ -132,6 +148,9 @@ export function eclairage(Hm, larg, ramp, W, H, focale, haut, cote = -1) {
   const f = focale || 0.8 * Math.max(W, H), cx = W / 2, cy = H / 2, col = (k) => [(Hm[k] - cx * Hm[6 + k]) / f, (Hm[3 + k] - cy * Hm[6 + k]) / f, Hm[6 + k]];
   let a = col(0), b = col(1), c = col(2);
   let P = [0, 1, 2].map((i) => a[i] * larg / 2 + b[i] * ramp / 2 + c[i]); if (P[2] < 0) { a = a.map((v) => -v); b = b.map((v) => -v); P = P.map((v) => -v); }
+  // un mètre de rampant vaut un mètre de largeur : si la pente devinée ne le dit pas, elle est corrigée (la photo ne montre
+  // pas de combien un versant s'éloigne de nous, seulement sa hauteur et sa largeur apparentes)
+  { const u = unite(P), la = Math.hypot(...a), bu = scal(b, u), vu = b.map((x, i) => x - bu * u[i]), t2 = la * la - scal(vu, vu), t = t2 > 0 ? Math.sqrt(t2) * (bu > 0 ? 1 : -1) : 0; b = vu.map((x, i) => x + t * u[i]); }
   const r = unite(a), n = unite(croix(a, b)), s = croix(n, r), dehors = n.map((v) => -v), monte = s.map((v) => -v);
   const v = unite(P.map((x) => -x)), rep = (d) => [scal(d, r), scal(d, monte), scal(d, dehors)];
   // soleil derrière le photographe, d'un côté, assez haut ; toujours un peu au-dessus du faîtage pour que le nez
@@ -143,13 +162,26 @@ export function eclairage(Hm, larg, ramp, W, H, focale, haut, cote = -1) {
 
 // Pose le motif sur un versant : clarté (1 = moyenne) de chaque pixel couvert, écrite dans « clarte »
 // Hinv : photo → mètres (0 en haut à gauche du versant, vers la droite et vers l'égout)
+// Une seule teinte, mais pas un papier peint : chaque tuile est posée à quelques millimètres près, prend un peu plus ou un
+// peu moins la lumière que sa voisine, et la terre cuite a du grain.
+const VARIE = { plate: 0.05, ecaille: 0.05, grande: 0.032 };
 export function poserMotif(M, Hinv, ramp, garde, clarte, W, H) {
-  const h = Hinv;
+  const h = Hinv, { l, p, decal } = M, jeu = Math.min(0.005, 0.03 * p), varie = VARIE[M.forme] || 0.028;
+  const colonne = (u, r) => Math.floor(u / l + ((r & 1) ? decal : 0));
+  const nez = (u, r) => jeu * (0.6 * hasard(r, colonne(u, r), 1) + 0.9 * onduler(u / 1.3, r * 0.45, 2)); // le nez de cette tuile est un peu plus haut ou plus bas
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
     const i = y * W + x; if (!garde[i]) continue;
     const px = x + 0.5, py = y + 0.5, X = h[0] * px + h[1] * py + h[2], Y = h[3] * px + h[4] * py + h[5], Z = h[6] * px + h[7] * py + h[8], z2 = Z * Z;
-    const u = X / Z, v = ramp - Y / Z;
-    clarte[i] = lireMotif(M, u, v, (h[0] * Z - X * h[6]) / z2, -(h[3] * Z - Y * h[6]) / z2, (h[1] * Z - X * h[7]) / z2, -(h[4] * Z - Y * h[7]) / z2) * (1 + 0.022 * nuance(M, u, v));
+    const u = X / Z, v = ramp - Y / Z, ax = (h[0] * Z - X * h[6]) / z2, ay = -(h[3] * Z - Y * h[6]) / z2, bx = (h[1] * Z - X * h[7]) / z2, by = -(h[4] * Z - Y * h[7]) / z2;
+    // rang et tuile de ce point, puis lecture du motif avec le petit décalage de cette tuile
+    let r = Math.floor(v / p); const f = v - r * p;
+    if (M.forme === 'ecaille') { for (let q = 0; q < 2; q++) { const d = (u / l + ((r & 1) ? decal : 0) - colonne(u, r) - 0.5) * l; if (v - r * p < Math.min(p * 0.98, l / 2 - Math.sqrt(Math.max(0, l * l / 4 - d * d)))) r--; else break; } }
+    else if (f < 2 * jeu && f < nez(u, r)) r--; else if (p - f < 2 * jeu && f - p >= nez(u, r + 1)) r++;
+    const c = colonne(u, r), taille = Math.max(Math.hypot(ax, ay), Math.hypot(bx, by));
+    let k = M.forme === 'ecaille' ? lireMotif(M, u, v, ax, ay, bx, by) : lireMotif(M, u + 0.0015 * hasard(r, c, 3), v - nez(u, r), ax, ay, bx, by);
+    k *= 1 + varie * hasard(r, c, 4) + 0.022 * onduler(u / 1.7, v / 1.1, 5);
+    if (taille < 0.03) k *= 1 + 0.035 * Math.min(1, 0.012 / taille) * (0.6 * onduler(u / 0.035, v / 0.05, 6) + 0.6 * onduler(u / 0.012, v / 0.014, 7));
+    clarte[i] = k;
   }
 }
 

@@ -2,6 +2,7 @@
 // géométrie commune aux morceaux d'un même versant. La taille ne sert qu'à l'image : le métré demande de vraies mesures.
 import * as detection from './detection.js';
 import { estimerDimensions, echelleVersants } from './echelle.js';
+import { homographie, appliquer } from './geom.js';
 
 const dixieme = (x) => Math.round(x * 10) / 10;
 
@@ -36,13 +37,13 @@ export function pansDepuisFaces(photo, fs) {
   const chantier = plansChantier(photo, fs), vs = retenues.filter((f) => f.versant), pans = [];
   const ech = vs.length ? echelleVersants(photo, vs.map((f) => ({ ...f.versant, masque: f.masque, aire: f.aire }))) : null;
   for (const [k, f] of retenues.entries()) {
-    const e = f.versant ? ech.echelles[vs.indexOf(f)] : 0;
+    const e = f.versant ? ech.echelles[vs.indexOf(f)] : 0, pli = f.versant ? ech.plis[vs.indexOf(f)] : 1;
     const geo = detection.coinsDepuisMasque(f.masque, W, H);
     if (!geo) continue;
     const pan = { forme: geo.forme, coins: geo.coins, masque: detection.masqueVersDataURL(f.masque, W, H), chantier: !!f.chantier, plan: chantier.get(f.plan) || null };
     if (e) {
-      const v = f.versant, L = v.L * e, R = v.R * e;
-      pan.plan = { id: `f${k}`, forme: 'rectangle', ...v, echelle: e };
+      const v = f.versant, L = v.L * e, R = v.R * e * pli;
+      pan.plan = { id: `f${k}`, forme: 'rectangle', ...v, echelle: e, pli };
       pan.estime = { largeurBas: dixieme(L), largeurHaut: geo.forme === 'trapeze' ? dixieme(L * partHaut(geo.coins)) : null, rampant: dixieme(R), ancienne: ech.ancienne };
     } else pan.estime = tailleEstimee(photo, pan, f.masque);
     pans.push(pan);
@@ -51,15 +52,17 @@ export function pansDepuisFaces(photo, fs) {
 }
 const partHaut = (c) => Math.min(0.95, Math.max(0.1, Math.hypot(c[0][0] - c[1][0], c[0][1] - c[1][1]) / Math.hypot(c[2][0] - c[3][0], c[2][1] - c[3][1])));
 
-// Géométrie de pose de chaque pan, en mètres. Une face mesurée par le couvreur met tout le toit à l'échelle.
+// Géométrie de pose de chaque pan, en mètres. Une face mesurée par le couvreur met tout le toit à l'échelle ; sur cette
+// face, sa largeur et son rampant sont pris tels quels.
 export function geometriePose(pans) {
-  const l = [];
-  for (const p of pans) if (p.plan && p.plan.echelle && p.mesure) { if (p.rampant > 0) l.push(Math.log(p.rampant / p.plan.R / p.plan.echelle)); if (p.largeurBas > 0 && p.forme !== 'triangle') l.push(Math.log(p.largeurBas / p.plan.L / p.plan.echelle)); }
+  const l = [], enPlan = (p) => p.plan && p.plan.echelle, mesures = (p) => ({ larg: p.mesure && p.largeurBas > 0 && p.forme !== 'triangle' ? p.largeurBas / p.plan.L / p.plan.echelle : 0, ramp: p.mesure && p.rampant > 0 ? p.rampant / p.plan.R / p.plan.echelle / (p.plan.pli || 1) : 0 });
+  for (const p of pans) if (enPlan(p)) for (const x of Object.values(mesures(p))) if (x) l.push(Math.log(x));
   const mesuree = l.length ? Math.exp(l.reduce((s, x) => s + x, 0) / l.length) : 1;
   return pans.map((p) => {
-    if (!p.plan || !p.plan.echelle) return p.plan && p.plan.coins && p.plan.largeurBas > 0 && p.plan.rampant > 0 ? p.plan : p;
-    const e = mesuree * p.plan.echelle;
-    return { ...p.plan, largeurBas: p.plan.L * e, rampant: p.plan.R * e, aretes: p.plan.aretes.map((a) => ({ ...a, dp: a.dp / e, dq: a.dq / e, long: a.long * e })),
+    if (!enPlan(p)) return p.plan && p.plan.coins && p.plan.largeurBas > 0 && p.plan.rampant > 0 ? p.plan : p;
+    const { larg, ramp } = mesures(p), e = (larg && ramp ? larg : mesuree) * p.plan.echelle, largeurBas = p.plan.L * e, rampant = p.plan.R * (larg && ramp ? ramp : mesuree) * p.plan.echelle * (p.plan.pli || 1);
+    const Hi = homographie(p.plan.coins, [[0, 0], [largeurBas, 0], [largeurBas, rampant], [0, rampant]]), long = (a) => { const u = appliquer(Hi, ...a.p), v = appliquer(Hi, ...a.q); return Math.hypot(u[0] - v[0], u[1] - v[1]); };
+    return { ...p.plan, largeurBas, rampant, aretes: p.plan.aretes.map((a) => ({ ...a, dp: a.dp / e, dq: a.dq / e, long: Hi ? long(a) : a.long * e })),
       petitsToits: (p.plan.lucarnes || []).map((l) => ({ faces: l.faces.map((f) => ({ ...f, L: f.L * e, R: f.R * e })), aretes: l.aretes.map((a) => ({ ...a, dp: a.dp / e, dq: a.dq / e, long: a.long * e })) })), lucarnes: null };
   });
 }

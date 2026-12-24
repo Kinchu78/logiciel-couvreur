@@ -20,6 +20,11 @@ export function petitsToits({ lab, toit, ciel, W, H, masques, reperes }) {
       vue ||= preparer({ lab, toit, ciel, W, H });
       const r = chercher(vue, q, e); if (r) res.push(r);
     }
+    for (const f of frontons({ W, H, toit, ciel })) {
+      if (![f.g, f.d].some(([x, y], c) => masque[Math.round(y) * W + Math.min(W - 1, Math.max(0, Math.round(x + (c ? 1 : -1) * 0.012 * T)))])) continue;
+      vue ||= preparer({ lab, toit, ciel, W, H });
+      const r = fronton(vue, q, f); if (r) res.push(r);
+    }
     return res;
   });
 }
@@ -62,6 +67,80 @@ function egouts({ W, H, toit, q }) {
     if (xb[0] > xa[0] && xb[0] - xa[0] < 0.02 * T && ecart(xa) < 0.5 * m && ecart(xb) < 0.5 * m) { res[k] = [g, d]; res.splice(j, 1); j = k; }
   }
   return res.map(([g, d]) => ({ g, d, a: q.sur(...g), b: q.sur(...d) })).filter((e) => e.a && e.b);
+}
+
+// Pointes de pignon : le haut d'un trou du toit fait un angle, deux bords droits qui descendent de chaque côté, avec des
+// tuiles (ou le ciel) au-dessus → [{ s, g, d }] : sommet, bas du bord gauche, bas du bord droit
+function frontons({ W, H, toit, ciel }) {
+  const T = Math.max(W, H), m = Math.max(3, Math.round(T * 0.006)), min = Math.max(6, 0.016 * T), res = [], haut = [];
+  // bord haut de chaque trou, colonne par colonne
+  for (let x = 0; x < W; x++) { const l = []; for (let y = m; y < H - m; y++) { const i = y * W + x; if ((toit[i - W] || ciel[i - W]) && !toit[i] && !ciel[i]) { let v = 0; while (v < m && !toit[i + v * W] && !ciel[i + v * W]) v++; if (v === m) l.push(y); } } haut.push(l); }
+  const suivre = (x, y, sens) => { // descend le long du bord, de colonne en colonne
+    const pts = [[x, y]]; let trou = 0;
+    for (let u = x + sens; u >= 0 && u < W && trou < m; u += sens) { const p = pts[pts.length - 1]; let b = null; for (const v of haut[u]) { const e = v - p[1]; if (e > -2 && e < 3 * (trou + 1) + 1 && (b === null || e < b - p[1])) b = v; } if (b === null) trou++; else { trou = 0; pts.push([u, b]); } }
+    return pts;
+  };
+  const bord = (pts) => { // plus longue partie droite depuis le sommet
+    let best = null;
+    for (let n = Math.round(min * 0.6); n < pts.length; n = Math.max(n + 1, Math.round(n * 1.12))) {
+      const c = pts.slice(Math.round(n * 0.08), n + 1), k = c.length; let sx = 0, sy = 0, sxx = 0, sxy = 0; for (const [x, y] of c) { sx += x; sy += y; sxx += x * x; sxy += x * y; }
+      const p = (k * sxy - sx * sy) / (k * sxx - sx * sx), o = (sy - p * sx) / k; let e = 0; for (const [x, y] of c) e += Math.min(16, (y - p * x - o) ** 2); e = Math.sqrt(e / k);
+      if (e < Math.max(1, T * 0.0011) * (1 + n / (0.2 * T))) best = { p, o, x: c[k - 1][0], n: k };
+    }
+    return best;
+  };
+  for (let x = m; x < W - m; x++) for (const y of haut[x]) {
+    // sommet local
+    let bas = false; for (let u = x - m; u <= x + m && !bas; u++) for (const v of haut[u]) if (v < y && y - v < 2 * m || (v === y && u < x)) { bas = true; break; } if (bas) continue;
+    const G = bord(suivre(x, y, -1)), D = bord(suivre(x, y, 1)); if (!G || !D || !(G.p < -0.3) || !(D.p > 0.3) || G.p < -4 || D.p > 4) continue;
+    const xs = (D.o - G.o) / (G.p - D.p), s = [xs, G.p * xs + G.o]; if (Math.abs(xs - x) > 1.5 * m || xs - G.x < min * 0.6 || D.x - xs < min * 0.6 || Math.abs(s[1] - y) > 1.5 * m) continue;
+    res.push({ s, g: [G.x, G.p * G.x + G.o], d: [D.x, D.p * D.x + D.o] });
+  }
+  return res;
+}
+
+// Lucarne à fronton : deux petits versants et un faîtage qui part du sommet du pignon vers l'arrière. De face, on ne voit que
+// le pignon ; de côté, on voit un des deux versants. Dans l'espace, le pignon doit être symétrique : c'est ce qui écarte
+// les fausses pointes.
+function fronton(vue, q0, { s, g, d }) {
+  const { W, H, toit } = vue; let mieux = null;
+  // tuiles de chaque côté du pignon
+  const pres = (x, y) => { x = Math.round(x); y = Math.round(y); return x < 1 || y < 1 || x >= W - 1 || y >= H - 1 ? 0 : toit[y * W + x]; }, l = d[0] - g[0];
+  let a = 0, b = 0; for (const z of [0, 0.15, 0.3, 0.45]) { let u = 0, v = 0; for (let t = 0.04; t < 0.7; t += 0.03) { u ||= pres(g[0] - t * l, g[1] + z * l); v ||= pres(d[0] + t * l, d[1] + z * l); } a += u; b += v; } if (Math.min(a, b) < 2 || a + b < 6) return null;
+  // l'intérieur du pignon n'est pas du toit, même s'il en reste des miettes
+  const vide = Uint8Array.from(toit); remplir([s, d, [d[0], d[1] + 0.25 * l], [g[0], g[1] + 0.25 * l], g], W, H, (i) => { vide[i] = 0; });
+  for (const deg of [20, 25, 30, 35, 40, 45, 50]) {
+    const q = penche(q0, deg), o = assise({ W, H, toit: vide, q, egout: { g, d } }); if (!o) continue;
+    const S = o.facade(s), G = o.facade(g), D = o.facade(d); if (!S || !G || !D) continue;
+    const ag = scal(plus(S, G, -1), o.r), ad = scal(plus(D, S, -1), o.r), hg = scal(plus(S, G, -1), o.haut), hd = scal(plus(S, D, -1), o.haut); if (!(ag > 0) || !(ad > 0) || !(hg > 0) || !(hd > 0) || ag + ad > 0.4 * (q.x1 - q.x0) || Math.max(hg, hd) > 0.5 * (q.y1 - q.y0)) continue;
+    const pg = Math.atan2(hg, ag) * 180 / Math.PI, pd = Math.atan2(hd, ad) * 180 / Math.PI, p = (pg + pd) / 2; if (p < 24 || p > 64 || Math.abs(pg - pd) > 16) continue;
+    const c = formeFronton(o, S, Math.max(ag, ad), Math.tan(p * Math.PI / 180)); if (!c) continue;
+    const w = Math.max(0, ...c.cotes.map((k) => 0.5 * nettete(vue, k.noue) + 0.5 * nettete(vue, k.faitage))) - 0.02 * Math.abs(pg - pd) - 0.02 * ((deg - PENTE) / 5) ** 2;
+    if (!mieux || w > mieux.w) mieux = { w, c };
+  }
+  return mieux && mieux.w > 0.4 ? mieux.c.finir() : null;
+}
+
+function remplir(poly, W, H, f) {
+  const ys = poly.map((c) => c[1]);
+  for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(H - 1, Math.ceil(Math.max(...ys))); y++) {
+    const xs = []; for (let a = 0, b = poly.length - 1; a < poly.length; b = a++) if ((poly[a][1] > y) !== (poly[b][1] > y)) xs.push(poly[a][0] + (poly[b][0] - poly[a][0]) * (y - poly[a][1]) / (poly[b][1] - poly[a][1]));
+    xs.sort((a, b) => a - b); for (let k = 0; k + 1 < xs.length; k += 2) for (let x = Math.max(0, Math.ceil(xs[k])); x <= Math.min(W - 1, xs[k + 1]); x++) f(y * W + x);
+  }
+}
+
+// Pignon de sommet S, de demi-largeur d et de pente p ; le faîtage recule à l'horizontale jusqu'au versant (ou à son faîtage)
+function formeFronton(o, S, d, p) {
+  const { e, r, haut, photo, n, q, faitage } = o, dos = e.map((v) => -v), recul = (P) => scal(n, P) / scal(n, e), t = Math.min(recul(S), faitage(S, dos)); if (!(t > 0)) return null;
+  const R = plus(S, dos, t), cotes = [];
+  for (const v of [-1, 1]) {
+    const P = plus(plus(S, r, v * d), haut, -p * d), u = recul(P); if (!(u > 0)) continue; const F = plus(P, dos, u);
+    const monte = plus(plus(S, P, -1), e, -scal(plus(S, P, -1), e)), pan = v > 0 ? petitPan(o, P, F, monte, [S, R, F, P]) : petitPan(o, F, P, monte, [R, S, P, F]); if (!pan) continue;
+    let aire = 0; pan.bord.forEach(([x, y], i) => { const [x2, y2] = pan.bord[(i + 1) % 4]; aire += (x * y2 - x2 * y) / 2; }); if (Math.abs(aire) < 60) continue;
+    cotes.push({ pan, noue: { p: photo(R), q: photo(F) }, faitage: { p: photo(S), q: photo(R) }, F });
+  }
+  if (!cotes.length) return null;
+  return { cotes, finir: () => ({ faces: cotes.map((c) => c.pan), aretes: [...cotes.map((c) => arete(o, 'noue', R, c.F)), arete(o, 'faitage', S, R)], joues: [], fronton: true }) };
 }
 
 // Couleurs lissées 3 × 3, et écart ordinaire entre deux points voisins du toit (dessin des tuiles, mousse)
