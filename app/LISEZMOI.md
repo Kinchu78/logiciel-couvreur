@@ -30,6 +30,8 @@ cd app && python3 -m http.server 8080
 - `js/bords.js` : bord du toit au pixel près sur la photo, et plus de liseré d'anciennes tuiles autour
 - `js/egout.js` : égout droit au-dessus de la gouttière, faîtage sans les cheminées ni les arbres qui dépassent
 - `js/liteaux.js` : liteaux à nu (toit en chantier) reconnus à leur dessin, versants recollés derrière un échafaudage
+- `js/rives.js` : rives et faîtages suivis d'un bout à l'autre du toit, sans le toit du voisin derrière
+- `js/ombres.js` : ombre des lucarnes, cheminées et fenêtres de toit sur les tuiles neuves, côté du soleil lu sur la photo
 - `js/lucarnes.js` : petits toits des lucarnes (croupe, toit simple ou fronton) posés en relief sur le grand versant
 - `js/pans.js` : des faces trouvées aux pans du chantier, et leur géométrie de pose
 - `js/pinceau.js` : retouche au doigt (un toucher : `objetTouche` de detection.js ; un trait : peinture directe)
@@ -142,5 +144,12 @@ cd app && python3 -m http.server 8080
 - Un petit morceau à peine tourné par rapport au grand versant voisin (moins de 27°) est une erreur de profondeur : il suit le grand.
 - `echelleVersants` (`js/echelle.js`) : taille des tuiles en place dans chaque plan redressé, donc taille des tuiles neuves.
   Si le couvreur saisit une mesure, elle met tout le toit à l'échelle.
-- Un toit en chantier (liteaux à nu) à un seul versant garde son propre calcul ; un plan mal deviné revient aux coins de la face.
+- Un toit en chantier (liteaux à nu) à un seul versant garde son propre calcul, mais `versantEntier` le compare aux versants : si les
+  contours l'ont coupé en morceaux ou en ont oublié (photo un peu plus sombre, recadrée…), tout le versant est repris en une seule face.
+  `rognerMur` (`js/egout.js`) retire l'enduit crème pris pour des liteaux. Un plan mal deviné revient aux coins de la face.
+- Relief : chaque tuile est une petite surface en hauteur (`js/tuile-neuve.js`), éclairée par un soleil placé d'un côté, avec l'ombre de
+  la tuile du dessus et le creux des joints. Chaque versant et chaque pan de lucarne reçoit plus ou moins de lumière selon son
+  orientation. `poserOmbres` ajoute l'ombre des lucarnes et des cheminées, plus légère si la photo n'a pas d'ombres franches.
+- `VERSION_DECOUPAGE` (`js/detection.js`) : à augmenter quand la recherche du toit change. Un chantier découpé par une version plus
+  ancienne est redécoupé à l'ouverture s'il n'a ni mesure ni retouche ; sinon l'appli le propose. L'ancien découpage peut être remis.
 - `sw.js` garde les modèles dans un cache à part (`MODELES`), pour ne pas les retélécharger à chaque version.

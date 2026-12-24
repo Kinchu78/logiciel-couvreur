@@ -1,5 +1,5 @@
 // Hors ligne : l'appli et les textures sont gardées sur le téléphone après la première visite.
-const VERSION = 'avantoit-v19';
+const VERSION = 'avantoit-v20';
 // modèles d'image (40 Mo) : gardés d'une version à l'autre, jamais retéléchargés. Changer ce nom si un modèle change.
 const MODELES = 'avantoit-modeles-1';
 const lourd = (u) => /\/(modele|vendor\/ort)\//.test(u.pathname);
@@ -7,7 +7,7 @@ self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(VERSION).then((c) => c.addAll([
     './', 'index.html', 'css/style.css', 'js/main.js', 'js/catalog.js', 'js/catalogue-wb.js', 'js/calc.js', 'js/geom.js',
     'js/render.js', 'js/toit3d.js', 'js/vue3d.js', 'js/echelle.js', 'js/detection.js', 'js/detection-worker.js',
-    'js/versants.js', 'js/couleur.js', 'js/lucarnes.js', 'js/bords.js', 'js/egout.js', 'js/liteaux.js', 'js/pans.js', 'js/tuile-neuve.js', 'js/pinceau.js', 'vendor/three/three.min.js', 'js/store.js', 'js/export.js', 'manifest.webmanifest',
+    'js/versants.js', 'js/couleur.js', 'js/lucarnes.js', 'js/bords.js', 'js/egout.js', 'js/liteaux.js', 'js/rives.js', 'js/ombres.js', 'js/pans.js', 'js/tuile-neuve.js', 'js/pinceau.js', 'vendor/three/three.min.js', 'js/store.js', 'js/export.js', 'manifest.webmanifest',
     'img/logo-entete.svg', 'img/avantoit_logo_couleur.svg', 'img/avantoit_icone_couleur.svg',
   ])));
   self.skipWaiting();

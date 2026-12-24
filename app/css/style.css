@@ -137,7 +137,7 @@ h4 { font-size: .92rem; margin: 1rem 0 .5rem; }
 .segment button.actif { background: #fff; color: var(--ardoise); box-shadow: 0 1px 4px rgba(35, 39, 43, .18); }
 
 /* Comparateur avant / après */
-.comparateur { position: relative; background: #111; overflow: hidden; touch-action: pan-y; user-select: none; -webkit-user-select: none; }
+.comparateur { position: relative; background: #111; overflow: hidden; touch-action: pan-y pinch-zoom; user-select: none; -webkit-user-select: none; }
 .comparateur canvas { display: block; width: 100%; }
 .avant-clip { position: absolute; inset: 0; overflow: hidden; clip-path: inset(0 50% 0 0); }
 .separateur { position: absolute; top: 0; bottom: 0; left: 50%; width: 3px; margin-left: -1.5px; background: #fff; box-shadow: 0 0 6px rgba(0,0,0,.35); }
@@ -203,6 +203,9 @@ h4 { font-size: .92rem; margin: 1rem 0 .5rem; }
   box-shadow: 0 10px 30px -8px rgba(0,0,0,.45); }
 
 .etat-detection { background: #fff4e5; border: 1px solid #f3c98b; border-radius: 12px; padding: 11px 13px; font-size: .9rem; line-height: 1.4; margin: 0 0 10px; }
+.avis-decoupage { background: var(--carte, #fff); border: 1px solid var(--trait, #d9d6cf); border-radius: 12px; padding: 12px 13px; margin: 0 0 10px; }
+.avis-decoupage p { margin: 0 0 10px; font-size: .9rem; line-height: 1.4; }
+.avis-decoupage .btn { width: 100%; }
 .etat-detection.ok { background: #eaf6ee; border-color: #9fd3b0; }
 
 /* Toit en 3D */

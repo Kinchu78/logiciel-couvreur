@@ -11,10 +11,10 @@ const dixieme = (x) => Math.round(x * 10) / 10;
 function plansChantier(photo, fs) {
   const W = photo.width, H = photo.height, plans = new Map();
   for (const [g, pl] of (fs.plans || []).entries()) {
-    if (pl.membres.length < 2 && !(pl.lucarnes && pl.lucarnes.length)) continue;
+    if (pl.membres.length < 2 && !(pl.lucarnes && pl.lucarnes.length) && !(pl.rives && pl.rives.length)) continue;
     const geo = pl.coins ? { forme: 'rectangle', coins: pl.coins } : detection.coinsDepuisMasque(pl.masque, W, H);
     if (!geo) continue;
-    const plan = { id: `v${g}`, forme: geo.forme, coins: geo.coins, lucarnes: pl.lucarnes || [] };
+    const plan = { id: `v${g}`, forme: geo.forme, coins: geo.coins, lucarnes: pl.lucarnes || [], rives: pl.rives || null };
     let e = null;
     try { e = estimerDimensions(photo, plan, pl.masque); } catch (err) { console.error(err); }
     if (!e) continue;
@@ -62,7 +62,7 @@ export function geometriePose(pans) {
     if (!enPlan(p)) return p.plan && p.plan.coins && p.plan.largeurBas > 0 && p.plan.rampant > 0 ? p.plan : p;
     const { larg, ramp } = mesures(p), e = (larg && ramp ? larg : mesuree) * p.plan.echelle, largeurBas = p.plan.L * e, rampant = p.plan.R * (larg && ramp ? ramp : mesuree) * p.plan.echelle * (p.plan.pli || 1);
     const Hi = homographie(p.plan.coins, [[0, 0], [largeurBas, 0], [largeurBas, rampant], [0, rampant]]), long = (a) => { const u = appliquer(Hi, ...a.p), v = appliquer(Hi, ...a.q); return Math.hypot(u[0] - v[0], u[1] - v[1]); };
-    return { ...p.plan, largeurBas, rampant, aretes: p.plan.aretes.map((a) => ({ ...a, dp: a.dp / e, dq: a.dq / e, long: Hi ? long(a) : a.long * e })),
+    return { ...p.plan, largeurBas, rampant, aretes: p.plan.aretes.filter((a) => rampant > 1.2 || a.type === 'noue').map((a) => { const l = Hi ? long(a) : a.long * e; return { ...a, dp: a.dp / e, dq: a.dq / e, long: l, debut: (a.debut || 0) * l / a.long }; }),
       petitsToits: (p.plan.lucarnes || []).map((l) => ({ faces: l.faces.map((f) => ({ ...f, L: f.L * e, R: f.R * e })), aretes: l.aretes.map((a) => ({ ...a, dp: a.dp / e, dq: a.dq / e, long: a.long * e })) })), lucarnes: null };
   });
 }
