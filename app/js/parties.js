@@ -239,6 +239,18 @@ function oterFauxObjets(parties, lab, W, H) {
   }
 }
 
+// Une planche de rive ou un bandeau blanc, contre le mur d'une lucarne ou sous l'égout, est prise de loin pour du toit. Bien plus
+// claire que les tuiles de cette photo et sans couleur, elle touche le mur : elle va avec lui.
+function oterPlanches(parties, lab, W, H) {
+  const N = W * H, L = []; for (let i = 0; i < N; i += 3) if (parties[i] === TOIT) L.push(lab[i * 3]); if (L.length < 100) return;
+  const clair = Math.max(68, Float32Array.from(L).sort()[L.length >> 1] + 25), u = new Uint8Array(N);
+  for (let i = 0; i < N; i++) if ((parties[i] === TOIT || parties[i] === GOUTTIERE) && lab[i * 3] > clair && Math.hypot(lab[i * 3 + 1], lab[i * 3 + 2]) < 16) u[i] = 1;
+  const { num, l } = morceaux(u, W, H), mur = l.map(() => 0), tour = l.map(() => 0);
+  for (let i = W; i < N - W; i++) { const k = num[i]; if (k < 0) continue; for (const j of [i - 1, i + 1, i - W, i + W]) if (num[j] !== k) { tour[k]++; if (parties[j] === MUR) mur[k]++; } }
+  const planche = l.map((z, k) => z.n > Math.max(30, 5e-5 * N) && mur[k] > 0.2 * tour[k]);
+  for (let i = 0; i < N; i++) if (num[i] >= 0 && planche[num[i]]) parties[i] = MUR;
+}
+
 // Une fenêtre de toit ou un panneau solaire est un rectangle posé dans la pente : le contour hésitant du modèle est remplacé
 // par ce rectangle, vu en perspective. Modifie les masques et les parties ; rend les coins de chaque rectangle, par versant.
 function redresserFenetres({ W, H, lab, parties, masques, reperes }) {
@@ -325,6 +337,7 @@ export function facesParParties({ W, H, lab, lum, passes }) {
     for (let i = 0; i < N; i++) if (pose[i]) { a[num[i]] += lab[i * 3 + 1]; b[num[i]] += lab[i * 3 + 2]; }
     for (let i = 0; i < N; i++) if (pose[i]) { const k = num[i], n = l[k].n; if (b[k] > 15 * n && Math.hypot(a[k], b[k]) > 25 * n) parties[i] = TOIT; } }
   oterFauxObjets(parties, lab, W, H);
+  oterPlanches(parties, lab, W, H);
   const maison = toitDeLaMaison(parties, W, H, profondeurEn(loin, W)); if (!maison) return null;
   const { toit } = maison, carte = new Float32Array(N), garde = new Uint8Array(N), ciel = new Uint8Array(N), autre = new Uint8Array(N);
   // toits laissés de côté (voisin, fond) : ni versant, ni tuile
