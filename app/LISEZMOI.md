@@ -129,6 +129,9 @@ cd app && python3 -m http.server 8080
   - `reunirVersants` (`js/versants.js`) : lucarnes et bosses de la profondeur créent de faux versants, réunis avec le leur.
   - `couperVoisin` : toit mitoyen dans le même plan. Si le faîtage change de hauteur d'un coup et file jusqu'au bord de la photo,
     la face s'arrête là, à la rive.
+  - `couperFond` : le toit d'une autre maison qui dépasse derrière le faîtage est coupé au faîtage.
+  - `oterFauxObjets`, `oterPlanches` : un arêtier de la couleur des tuiles redevient du toit ; une planche blanche contre un mur va au mur.
+  - `lisserEgout` : les bosses étroites sous l'égout sont enlevées, sauf un vrai bout de toit plus bas que ses voisins.
   - `redresserFenetres` : une fenêtre de toit ou un panneau est un rectangle posé dans la pente ; il garde des bords droits et
     ne reçoit pas d'ombre. Un panneau vu à moitié est complété d'après sa couleur.
   - Si rien n'est trouvé ainsi, ou si des liteaux sont à nu (`carte.liteaux`), la recherche précédente, décrite ci-dessous, est utilisée.
