@@ -25,6 +25,7 @@ cd app && python3 -m http.server 8080
 
 - `js/render.js` : rendu (pose des tuiles neuves, lumière d'origine, réglages)
 - `js/tuile-neuve.js` : dessin des tuiles en relief (plate, écaille, à onde, à côtes, losangée), faîtières et noues
+- `js/parties.js` : parties de la maison (tuiles, cheminées, fenêtres de toit, murs, ciel, arbres, gouttières) et toit à couvrir
 - `js/versants.js` : versants du toit (pente, orientation, sens des rangs, bords droits)
 - `js/couleur.js` : tri tuile / pas tuile au pixel près (gouttière, façade, joues de lucarne)
 - `js/bords.js` : bord du toit au pixel près sur la photo, et plus de liseré d'anciennes tuiles autour
@@ -119,6 +120,21 @@ cd app && python3 -m http.server 8080
 
 - `modele/profondeur/` : Depth Anything V2 Small (licence Apache 2.0, version ONNX quantifiée onnx-community/depth-anything-v2-small
   sur Hugging Face, 27 Mo) donne la profondeur de la partie de la photo autour du toit. Elle tourne aussi sur le téléphone.
+  `profondeur_parties.onnx` est ce modèle, avec trois sorties de plus : ses mesures internes, lues par `tete_parties.onnx`.
+- Toit fini : `facesDesParties` (`js/detection.js`) puis `facesParParties` (`js/parties.js`). `tete_parties.onnx` (1 Mo, apprise ici,
+  voir `outils/entrainement/`) donne pour chaque endroit la chance d'être tuile, cheminée, objet posé sur le toit, mur, ciel, arbre
+  ou gouttière. La photo est lue en entier, puis autour de la maison, puis de près, moitié par moitié (`lecturesDePres`).
+  - `affiner` : les bords de cette carte se calent sur ceux de la photo (filtre guidé par les couleurs).
+  - `toitDeLaMaison` : la maison principale. Un toit plus loin, ou petit et coupé par le bord de la photo, est celui d'un voisin.
+  - `reunirVersants` (`js/versants.js`) : lucarnes et bosses de la profondeur créent de faux versants, réunis avec le leur.
+  - `couperVoisin` : toit mitoyen dans le même plan. Si le faîtage change de hauteur d'un coup et file jusqu'au bord de la photo,
+    la face s'arrête là, à la rive.
+  - `couperFond` : le toit d'une autre maison qui dépasse derrière le faîtage est coupé au faîtage.
+  - `oterFauxObjets`, `oterPlanches` : un arêtier de la couleur des tuiles redevient du toit ; une planche blanche contre un mur va au mur.
+  - `lisserEgout` : les bosses étroites sous l'égout sont enlevées, sauf un vrai bout de toit plus bas que ses voisins.
+  - `redresserFenetres` : une fenêtre de toit ou un panneau est un rectangle posé dans la pente ; il garde des bords droits et
+    ne reçoit pas d'ombre. Un panneau vu à moitié est complété d'après sa couleur.
+  - Si rien n'est trouvé ainsi, ou si des liteaux sont à nu (`carte.liteaux`), la recherche précédente, décrite ci-dessous, est utilisée.
 - `analyserVersants` et `toitParVersants` : chaque versant est un plan ; il est recouvert jusqu'à ses bords, sauf ce qui n'est pas dans
   son plan ou n'a pas la couleur des tuiles (souches, joues de lucarne, panneaux, fenêtres de toit).
 - `reperesVersants` : la direction des rangs et la perspective viennent du dessin des tuiles en place et des bords du toit ; la

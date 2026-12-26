@@ -3,13 +3,14 @@ import { analyserVersants, toitParVersants, reperesVersants, calerBords, finirCi
 import { trierTuiles, ajusterCouleur } from './couleur.js';
 import { ajouterLiteaux, pixelsLiteaux, recollerVersants } from './liteaux.js';
 import { finirEgout, finirFaitage, rognerMur } from './egout.js';
+import { facesParParties, toitDeLaMaison, lecturesDePres, assembler, plusProbable, profondeurEn, POSE } from './parties.js';
 import { petitsToits } from './lucarnes.js';
 import { prolongerBords } from './rives.js';
 
 // Détection automatique d'une face de toit à partir d'un point touché sur la photo.
 
 // À augmenter quand la recherche du toit change : les chantiers découpés par une version plus ancienne sont repris
-export const VERSION_DECOUPAGE = 20;
+export const VERSION_DECOUPAGE = 21;
 
 let worker = null, n = 0;
 const attentes = new Map();
@@ -316,6 +317,8 @@ export async function chercherToutesFaces(photo, progression) {
     // un raté de chargement ou de mémoire est souvent passager : on retente avant de se rabattre sur la recherche simple
     const lue = await carteToit(photo).catch((e) => { console.warn('carte du toit : second essai', e); return new Promise((r) => setTimeout(r, 800)).then(() => carteToit(photo)); });
     const carte = ajouterLiteaux(photo, lue, labImage);
+    // toit fini : les parties de la maison, apprises, disent tout. Chantier : les liteaux demandent un calcul à part
+    if (!carte.liteaux) try { const f = await facesDesParties(photo, progression); if (f) return f; } catch (e) { console.error('parties indisponibles', e); }
     const faces = await facesParCarte(photo, petit, carte, progression);
     if (faces) return faces;
   } catch (e) { console.error('carte du toit indisponible', e); simplifie = true; }
@@ -625,22 +628,56 @@ async function facesParVersants(photo, faces, carte, liteaux) {
   const aretes = prolongerBords({ W, H, masques: T.masques, reperes, aretes: aretesVersants({ W, H, masques: T.masques, lignes: T.lignes, regle: T.regle, ciel, reperes }) });
   const toit = new Uint8Array(N);
   for (const m of T.masques) for (let i = 0; i < N; i++) if (m.masque[i]) toit[i] = 1;
-  const lucarnes = petitsToits({ lab, toit, ciel, W, H, masques: T.masques, reperes });
+  const lucarnes = petitsToits({ lab, toit, ciel, W, H, masques: T.masques, reperes }), out = sortirFaces({ W, H, masques: T.masques, reperes, aretes, lucarnes, toit, lum, liteaux });
+  if (!out.length) return null;
+  if (faces.panneaux) out.panneaux = faces.panneaux;
+  return out;
+}
+
+// Versants → faces : contour, repère de pose, lucarnes et arêtes
+function sortirFaces({ W, H, masques, reperes, aretes, lucarnes, plats, toit, lum, liteaux, precis }) {
+  const N = W * H, out = [];
   // joues vues de côté : du mur ou du bardage, pas des tuiles
   for (const l of lucarnes.flat()) {
     const couvert = new Uint8Array(N); for (const f of l.faces) remplirPolygone(f.bord, W, H, (i) => { couvert[i] = 1; });
-    for (const t of l.joues) remplirPolygone(t, W, H, (i) => { if (toit[i] && !couvert[i]) { toit[i] = 0; for (const m of T.masques) if (m.masque[i]) { m.masque[i] = 0; m.aire--; } } });
+    for (const t of l.joues) remplirPolygone(t, W, H, (i) => { if (toit[i] && !couvert[i]) { toit[i] = 0; for (const m of masques) if (m.masque[i]) { m.masque[i] = 0; m.aire--; } } });
   }
-  const cote = coteSoleil(T.masques, reperes, lum);
-  const out = [];
-  T.masques.forEach((m, k) => {
-    const q = reperes[k]; if (m.aire < N * 0.0015) return;
+  const cote = coteSoleil(masques, reperes, lum);
+  masques.forEach((m, k) => {
+    const q = reperes[k]; if (m.aire < N * 0.0008) return;
     let bois = 0; if (liteaux) for (let i = 0; i < N; i++) if (m.masque[i] && liteaux[i]) bois++;
     out.push({ masque: m.masque, aire: m.aire, proba: 0.9, etroit: false, mesures: null, chantier: bois > 0.12 * m.aire,
-      versant: q.coins && { coins: q.coins, L: q.L, R: q.R, focale: q.f, haut: q.haut, cote, lucarnes: lucarnes[k], aretes: aretes.filter((a) => a.versant === k).map(({ type, p, q: b, dp, dq, long, nx, ny, bord, debut }) => ({ type, p, q: b, dp, dq, long, nx, ny, bord, debut })) } });
+      versant: q.coins && { coins: q.coins, L: q.L, R: q.R, focale: q.f, haut: q.haut, cote, precis: !!precis, lucarnes: lucarnes[k], plats: plats ? plats[k] : [], aretes: aretes.filter((a) => a.versant === k).map(({ type, p, q: b, dp, dq, long, nx, ny, bord, debut }) => ({ type, p, q: b, dp, dq, long, nx, ny, bord, debut })) } });
   });
-  if (!out.length) return null;
-  if (faces.panneaux) out.panneaux = faces.panneaux;
+  return out;
+}
+
+// Lecture des parties de la maison (tuiles, cheminées, fenêtres de toit, murs, gouttières…) et de la profondeur, sur une
+// partie de la photo
+async function lireParties(photo, cadre, garder) {
+  const [x0, y0, x1, y1] = cadre, w0 = x1 - x0, h0 = y1 - y0, k = 518 / Math.max(w0, h0), dw = Math.max(14, Math.round(w0 * k / 14) * 14), dh = Math.max(14, Math.round(h0 * k / 14) * 14);
+  const c = document.createElement('canvas'); c.width = dw; c.height = dh;
+  const cx = c.getContext('2d', { willReadFrequently: true }); cx.imageSmoothingQuality = 'high'; cx.drawImage(photo, x0, y0, w0, h0, 0, 0, dw, dh);
+  const pixels = cx.getImageData(0, 0, dw, dh).data, r = await appel({ type: 'parties', pixels, w: dw, h: dh, garder }, [pixels.buffer]);
+  return { d: r.d, dw, dh, p: r.p, w: r.pw, h: r.ph, cadre };
+}
+
+// Toutes les faces d'un toit fini, d'après les parties de la maison : une lecture de la photo entière pour trouver la
+// maison, une autre sur elle, puis de près, moitié par moitié, sur son toit. Null si aucun toit n'est vu.
+async function facesDesParties(photo, progression) {
+  const W = photo.width, H = photo.height, N = W * H, entiere = await lireParties(photo, [0, 0, W, H], true);
+  progression?.(0.55);
+  const maison = toitDeLaMaison(plusProbable(assembler([entiere], W, H), N), W, H, profondeurEn(entiere, W)); if (!maison) return null;
+  const [x0, y0, x1, y1] = maison.cadre, passes = [entiere, (x1 - x0) * (y1 - y0) < 0.92 * N ? await lireParties(photo, maison.cadre, true) : entiere];
+  progression?.(0.7);
+  const cadres = lecturesDePres((toitDeLaMaison(plusProbable(assembler(passes, W, H), N), W, H, profondeurEn(entiere, W)) || maison).boite, W, H);
+  for (const [k, c] of cadres.entries()) passes.push(await lireParties(photo, c, k < cadres.length - 1));
+  progression?.(0.85);
+  const pix = photo.getContext('2d').getImageData(0, 0, W, H).data, lab = labImage(pix, N), lum = new Float32Array(N); for (let i = 0; i < N; i++) lum[i] = 0.299 * pix[i * 4] + 0.587 * pix[i * 4 + 1] + 0.114 * pix[i * 4 + 2];
+  const r = facesParParties({ W, H, lab, lum, passes }); if (!r) return null;
+  const out = sortirFaces({ ...r, W, H, lum, precis: true }); if (!out.length) return null;
+  // fenêtres de toit et panneaux solaires restent en place
+  if (r.parties.some((v) => v === POSE)) out.panneaux = r.parties.map((v) => (v === POSE ? 1 : 0));
   return out;
 }
 

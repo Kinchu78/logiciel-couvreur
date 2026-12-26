@@ -231,6 +231,7 @@ function dilate(m, W, H, r) {
 }
 const inverse01 = (m) => { const o = new Uint8Array(m.length); for (let i = 0; i < m.length; i++) o[i] = m[i] ? 0 : 1; return o; };
 const erode = (m, W, H, r) => inverse01(dilate(inverse01(m), W, H, r));
+export { erode as eroder, dilate as dilater };
 
 // Plan de la grille de profondeur ramené aux pixels de la photo
 const planPhoto = ([a, b, c], g) => [a / g.e, b / g.e, c - a * (g.x0 / g.e + 0.5) - b * (g.y0 / g.e + 0.5)];
@@ -373,7 +374,7 @@ function calerDroite(q0, q1, nx, ny, lab, W, H, Bi, Bo, exclu, milieu) {
 
 // Redresse les longs bords d'une zone : bord droit, calé sur la photo. Modifie R ; « autre » : pixels d'un autre
 // versant (la limite avec lui est déjà une droite), « exclu » : objets à ne jamais recouvrir
-function redresser(M, R, W, H, lab, autre, exclu, lignes, flou, e) {
+function redresser(M, R, W, H, lab, autre, exclu, lignes, flou, e, fixe = null) {
   const G = Math.max(W, H), B = Math.max(5, Math.round(G * 0.0085));
   const pts = contour(M, W, H);
   if (pts.length < 40) return;
@@ -426,7 +427,7 @@ function redresser(M, R, W, H, lab, autre, exclu, lignes, flou, e) {
       const t = (x - q0[0]) * ax + (y - q0[1]) * ay, d = (x - q0[0]) * bx + (y - q0[1]) * by;
       if (t < 0 || t > L2 || d > B2 || d < -B3) continue;
       const i = y * W + x;
-      if (d > 0) { if (!autre[i]) R[i] = 0; } else if (!exclu[i] && !autre[i]) R[i] = 1;
+      if (d > 0) { if (!autre[i] && !(fixe && fixe[i])) R[i] = 0; } else if (!exclu[i] && !autre[i]) R[i] = 1;
     }
   }
 }
@@ -614,6 +615,123 @@ export function toitParVersants({ U, panneaux, ciel, lab, carte, W, H, V, ressem
   return { masques, lignes, murs, A, regle, exclu };
 }
 
+// Même travail quand on connaît déjà les parties de la maison (js/parties.js) : le toit est donné pixel par pixel, il ne
+// reste qu'à le partager entre les versants et à redresser les bords. toit : tuiles à couvrir ; corps : toit avec ses
+// cheminées et ses fenêtres ; fixe : tuiles sûres, qu'un bord redressé ne peut pas enlever ; garde : tout ce qui n'est pas de la tuile (murs, gouttières, ciel, arbres, cheminées)
+export function toitParParties({ toit, corps, garde, fixe, lab, W, H, V }) {
+  V = separerMaisons(V, corps, W, H);
+  const N = W * H, { g, plans } = V, K = plans.length, G = Math.max(W, H), { A, regle } = versantParPixel(V, W, H);
+  const R = Uint8Array.from(toit), pour = new Int8Array(N).fill(-1), rien = new Uint8Array(N);
+  let front = [];
+  for (let i = 0; i < N; i++) if (R[i] && A[i] >= 0 && A[i] < K) { pour[i] = A[i]; front.push(i); }
+  const etendre = (cible, pasMax) => { let f = front; for (let p = 0; p < pasMax && f.length; p++) { const s = []; for (const i of f) { const x = i % W; for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < N && pour[j] < 0 && cible[j]) { pour[j] = pour[i]; s.push(j); } } f = s; } };
+  etendre(R, 4000);
+  // petits morceaux d'un versant noyés dans un autre : rendus au voisin
+  for (let k = 0; k < K; k++) {
+    const m = new Uint8Array(N); for (let i = 0; i < N; i++) m[i] = pour[i] === k ? 1 : 0;
+    const zs = zonesDe(m, W, H, 1).sort((p, q) => q.length - p.length);
+    for (const [rang, z] of zs.entries()) {
+      if (z.length > Math.max(N * 0.0025, (zs[0].length || 0) * 0.06) || (rang === 0 && z.length > N * 0.0025)) continue;
+      const v = new Map(); let bord = 0; for (const i of z) for (const j of [i - 1, i + 1, i - W, i + W]) if (j >= 0 && j < N && pour[j] !== k) { bord++; if (pour[j] >= 0) v.set(pour[j], (v.get(pour[j]) || 0) + 1); }
+      const [b, n] = [...v.entries()].sort((p, q) => q[1] - p[1])[0] || [-1, 0];
+      if (n > 0.25 * bord) for (const i of z) pour[i] = b; else if (z.length < N * 0.0006) for (const i of z) { pour[i] = -1; R[i] = 0; }
+    }
+  }
+  // bande mince tout le long du bas d'un versant : gouttière ou planche d'égout si elle est presque d'aplomb, sinon le bas du
+  // même versant, où la profondeur est floue
+  for (let k = 0; k < K; k++) {
+    const z = []; for (let i = 0; i < N; i++) if (R[i] && pour[i] === k) z.push(i); if (!z.length) continue;
+    let sous = 0, cols = 0; const vues = new Uint8Array(W); for (const i of z) if (pour[i - W] !== k) { if (i >= W && pour[i - W] >= 0) sous++; if (!vues[i % W]) { vues[i % W] = 1; cols++; } }
+    if (z.length / cols < 0.035 * G && cols > 6 * z.length / cols && sous > 0.6 * cols) {
+      if (plans[k].n[1] < 0.3) for (const i of z) { pour[i] = -1; R[i] = 0; garde[i] = 1; }
+      else for (const i of z) { let j = i; while (j >= W && pour[j] === k) j -= W; if (pour[j] >= 0) pour[i] = pour[j]; }
+    }
+  }
+  // bords droits, versant par versant
+  const lignes = plans.map(() => []);
+  for (let k = 0; k < K; k++) {
+    const m = new Uint8Array(N), autre = new Uint8Array(N); let a = 0;
+    for (let i = 0; i < N; i++) if (R[i]) { if (pour[i] === k) { m[i] = 1; a++; } else autre[i] = 1; }
+    if (a < N * 0.0008) continue;
+    for (const z of zonesDe(m, W, H, N * 0.0008)) { const t = new Uint8Array(N); for (const i of z) t[i] = 1; redresser(t, R, W, H, lab, autre, garde, lignes[k], rien, g.e, fixe); }
+    for (let i = 0; i < N; i++) if (!R[i]) pour[i] = -1;
+    front = []; for (let i = 0; i < N; i++) if (pour[i] === k) front.push(i);
+    etendre(R, Math.round(G * 0.03));
+  }
+  const masques = [];
+  for (let k = 0; k < K; k++) {
+    const m = new Uint8Array(N); let a = 0;
+    for (let i = 0; i < N; i++) if (R[i] && pour[i] === k) { m[i] = 1; a++; }
+    if (a > N * 0.0008) masques.push({ masque: m, plan: k, aire: a });
+  }
+  return { masques, lignes, A, regle, V };
+}
+
+// Deux toits séparés (maison accolée, corps de ferme) peuvent avoir la même pente : chacun a sa face. V : versants sur la
+// grille de profondeur ; un versant en plusieurs morceaux qui ne se touchent pas par le toit devient plusieurs versants
+function separerMaisons(V, corps, W, H) {
+  const { lab, w, h, g, plans } = V, K = plans.length, c = new Uint8Array(w * h);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const X = Math.min(W - 1, Math.max(0, Math.round(g.x0 + (x + 0.5) * g.e))), Y = Math.min(H - 1, Math.max(0, Math.round(g.y0 + (y + 0.5) * g.e))); c[y * w + x] = corps[Y * W + X]; }
+  const nplans = [], nlab = new Int8Array(w * h).fill(-1), D = V.D;
+  for (let k = 0; k < K; k++) {
+    const m = new Uint8Array(w * h); for (let i = 0; i < w * h; i++) m[i] = lab[i] === k && c[i] ? 1 : 0;
+    // un poteau, une antenne ou une échelle ne sépare rien
+    const joint = erode(dilate(m, w, h, 2), w, h, 1), zs = zonesDe(joint, w, h, 1).map((z) => z.filter((i) => m[i])).sort((p, q) => q.length - p.length), n0 = zs.length ? zs[0].length : 0;
+    if (!n0) continue;
+    const gros = zs.filter((z, r) => !r || (z.length > 0.08 * n0 && z.length > 40)), de = nplans.length;
+    for (const z of gros) { const p = gros.length > 1 ? ajuster(D, w, z) || plans[k].p : plans[k].p; for (const i of z) nlab[i] = nplans.length; nplans.push(gros.length > 1 ? { ...plans[k], p, z } : plans[k]); }
+    // les cases restantes de ce versant (hors du toit sûr, miettes) vont au morceau le plus proche
+    let f = []; for (let i = 0; i < w * h; i++) if (nlab[i] >= de) f.push(i);
+    while (f.length) { const s = []; for (const i of f) { const x = i % w; for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < w * h && nlab[j] < 0 && lab[j] === k) { nlab[j] = nlab[i]; s.push(j); } } f = s; }
+  }
+  // petit morceau collé à un versant dix fois plus grand (devant de lucarne, bande entre des panneaux et le faîtage) : la
+  // profondeur y est peu sûre, il suit le grand
+  const taille = nplans.map(() => 0), vers = nplans.map((_, k) => k); for (let i = 0; i < w * h; i++) if (nlab[i] >= 0 && c[i]) taille[nlab[i]]++;
+  const ou = (k) => { while (vers[k] !== k) k = vers[k]; return k; };
+  for (const k of [...taille.keys()].sort((a, b) => taille[a] - taille[b])) {
+    const n = new Map(); let bord = 0;
+    for (let i = w; i < w * h - w; i++) if (nlab[i] >= 0 && ou(nlab[i]) === k) for (const o of V4(w)) { const j = i + o, q = nlab[j] < 0 ? -1 : ou(nlab[j]); if (q === k) continue; bord++; if (q >= 0) n.set(q, (n.get(q) || 0) + 1); }
+    const [b, l] = [...n.entries()].sort((p, q) => q[1] - p[1])[0] || [-1, 0];
+    if (b >= 0 && l > 0.15 * bord && taille[k] < 0.1 * taille[b]) { vers[k] = b; taille[b] += taille[k]; taille[k] = 0; }
+  }
+  const restants = nplans.map((_, k) => k).filter((k) => ou(k) === k), rang = new Map(restants.map((k, r) => [k, r]));
+  for (let i = 0; i < w * h; i++) if (nlab[i] >= 0) nlab[i] = rang.get(ou(nlab[i]));
+  for (let i = 0; i < w * h; i++) if (lab[i] >= K) nlab[i] = restants.length + lab[i] - K;
+  return { ...V, plans: restants.map((k) => nplans[k]), lab: nlab };
+}
+
+// La profondeur ondule autour d'une lucarne ou d'une cheminée et peut couper en deux un versant plat. Pour chaque toit d'un
+// seul tenant : si un seul plan explique presque aussi bien la profondeur, c'est un seul versant. num(i) : numéro du toit
+// au pixel i de la photo, ou -1 ; abords : points à ne pas croire
+export function reunirVersants(V, num, abords, W, H) {
+  const { D, w, h, g, cam } = V; let { plans, lab } = V; const K = plans.length, toits = new Map();
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = Math.min(H - 1, Math.max(0, Math.round(g.y0 + (y + 0.5) * g.e))) * W + Math.min(W - 1, Math.max(0, Math.round(g.x0 + (x + 0.5) * g.e))), k = num[i], c = y * w + x;
+    if (k < 0) continue; const t = toits.get(k) || toits.set(k, { tout: [], sur: [] }).get(k); t.tout.push(c); if (!abords[i] && lab[c] >= 0 && lab[c] < K) t.sur.push(c);
+  }
+  plans = plans.slice(); lab = lab.slice();
+  for (const { tout, sur } of toits.values()) {
+    const n = plans.map(() => 0); for (const c of sur) n[lab[c]]++;
+    // petit morceau peu tourné (moins de 40°) : il suit le grand
+    const chef = n.indexOf(Math.max(...n)); plans.forEach((q, k) => { if (k !== chef && n[k] && n[k] < 0.12 * n[chef] && angle(q.n, plans[chef].n) < 40) { for (const c of tout) if (lab[c] === k) lab[c] = chef; n[k] = 0; } });
+    // tache entourée par un seul versant (bosse de la profondeur, ombre) : ce n'est pas un versant
+    const tour = plans.map(() => new Map()); for (const c of tout) { const k = lab[c]; if (!(k >= 0 && k < K)) continue; for (const v of [c - 1, c + 1, c - w, c + w]) if (v >= 0 && v < w * h && lab[v] !== k) tour[k].set(lab[v], (tour[k].get(lab[v]) || 0) + 1); }
+    plans.forEach((q, k) => { if (!n[k] || k === chef || !tour[k]) return; let s = 0, g = -1; for (const [v, c] of tour[k]) { s += c; if (v >= 0 && v < K && (g < 0 || c > tour[k].get(g))) g = v; } if (g < 0 || n[k] > 0.2 * n[g] || tour[k].get(g) < 0.8 * s) return; for (const c of tout) if (lab[c] === k) lab[c] = g; n[g] += n[k]; n[k] = 0; });
+    const gros = n.map((v, k) => k).filter((k) => n[k] > 0.06 * sur.length).sort((a, b) => n[b] - n[a]); if (gros.length < 2 || sur.length < 40) continue;
+    let ang = 0; for (const a of gros) for (const b of gros) ang = Math.max(ang, angle(plans[a].n, plans[b].n));
+    if (ang > 34) continue;
+    // deux vrais versants font un angle franc ; presque parallèles, c'est le même, ou deux toits à peine décalés
+    let p = ajuster(D, w, sur); const juste = p && med(sur.map((i) => Math.abs(p[0] * (i % w) + p[1] * ((i / w) | 0) + p[2] - D[i]) / D[i])) < 0.045;
+    if (!juste) { if (ang > 22) continue; p = plans[gros[0]].p; }
+    const u = plans.length; plans.push({ ...plans[gros[0]], p, z: sur, n: normale(p, cam) });
+    for (const c of tout) if (lab[c] >= 0) lab[c] = 64 + u;
+  }
+  // numéros à la suite, sans les versants vidés ; les façades (après K) gardent leur rang derrière
+  const reste = plans.map((_, k) => k).filter((k) => lab.some((l) => l === (k < K ? k : 64 + k))), rang = new Map(reste.map((k, r) => [k, r]));
+  lab = lab.map((l) => (l < 0 ? l : l >= 64 ? rang.get(l - 64) : l < K ? rang.get(l) : reste.length + l - K));
+  return { ...V, plans: reste.map((k) => plans[k]), lab };
+}
+
 // Analyse complète : profondeur D (dw × dh) calculée sur la partie « cadre » [x0, y0, x1, y1] de la photo
 export function analyserVersants(D, dw, dh, carte, cadre, W, H, f = 0.8 * Math.max(W, H)) {
   // moitié de la taille : moins de bruit, quatre fois plus vite
@@ -753,8 +871,9 @@ export function reperesVersants({ lum, W, H, V, masques, lignes }) {
     const rare = tr.filter((_, i) => i % 4 === 0), X = [lot(rare, rare.reduce((q, t) => q + t[4], 0)), lot(tr, ptr)];
     // quelques points du contour : un plan vu par la tranche (ou qui passe derrière l'appareil) est refusé
     const c = contour(corps, W, H), tour = c.filter((_, i) => i % Math.max(1, Math.round(c.length / 24)) === 0).map(([x, y]) => [(x - cx) / G, (y - cy) / G]);
-    // plan estimé, vu avec la focale f, penché de a et b degrés
-    const base = (f) => { const n0 = unite([f * G * p[0], f * G * p[1], en(p, cx, cy)]), e1 = unite(croix(n0, [0, 0, 1])), e2 = croix(n0, e1); return (a, b) => unite([0, 1, 2].map((k) => n0[k] + Math.tan(a * RAD) * e1[k] + Math.tan(b * RAD) * e2[k])); };
+    // plan estimé, vu avec la focale f, penché de a et b degrés ; deviné trop rasant, il est d'abord redressé vers l'appareil
+    const vers = unite([(mx - cx) / G, (my - cy) / G, 1]), rasante = (n, f) => Math.min(...tour.map(([x, y]) => (n[0] * x + n[1] * y + n[2] * f) / Math.hypot(x, y, f)));
+    const base = (f) => { let n0 = unite([f * G * p[0], f * G * p[1], en(p, cx, cy)]); if (rasante(n0, f) < 0.05) for (let t = 0; t < 30 && rasante(n0, f) < 0.1; t++) n0 = unite(n0.map((v, k) => v + 0.05 * vers[k])); const e1 = unite(croix(n0, [0, 0, 1])), e2 = croix(n0, e1); return (a, b) => unite([0, 1, 2].map((k) => n0[k] + Math.tan(a * RAD) * e1[k] + Math.tan(b * RAD) * e2[k])); };
     const reg = regularites(lum, coeur, W, H).map((o) => ({ x: (o.x - cx) / G, y: (o.y - cy) / G, M: o.M }));
     return { plan, corps, aire, p, mx, my, X, reg, tour, base, poids: Math.sqrt(aire) };
   });
@@ -798,19 +917,25 @@ export function reperesVersants({ lum, W, H, V, masques, lignes }) {
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) { const e = essai(q, V0.f, V0.ps[iq], m.a + i * pas, m.b + j * pas, haut, m.t + k * pas, true); if (e.w > o.w) o = e; }
       m = o;
     }
-    const { n, r } = m, s = croix(n, r);
     // le plan passe par le même point au centre du versant
-    const Z = 1 / Math.max(1e-6, en(q.p, q.mx, q.my)), P0 = ray(q.mx, q.my).map((k) => k * Z), d = scal(n, P0);
-    const sur = (x, y) => { const u = ray(x, y), z = d / scal(n, u); if (!(z > 0)) return null; const P = [u[0] * z - P0[0], u[1] * z - P0[1], z - P0[2]]; return [scal(P, r), scal(P, s)]; };
-    const xs = [], ys = [], ws = [];
-    for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) if (q.corps[y * W + x]) { const c = sur(x + 0.5, y + 0.5); if (c) { xs.push(c[0]); ys.push(c[1]); ws.push(scal(n, ray(x, y)) / d); } }
-    xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
-    const x0 = xs[(xs.length * 0.002) | 0], x1 = xs[(xs.length * 0.998) | 0], y0 = ys[(ys.length * 0.002) | 0], y1 = ys[(ys.length * 0.998) | 0];
-    // tuiles bien plus grosses à un bout qu'à l'autre : plan mal deviné, on ne s'en sert pas
-    ws.sort((a, b) => a - b); const etire = (ws[(ws.length * 0.95) | 0] / ws[(ws.length * 0.05) | 0]) ** 1.5;
-    const photo = (a, b) => { const P = [0, 1, 2].map((k) => P0[k] + a * r[k] + b * s[k]); return P[2] > 0.02 * Z ? [cx + f * P[0] / P[2], cy + f * P[1] / P[2]] : null; };
-    const coins = [photo(x0, y0), photo(x1, y0), photo(x1, y1), photo(x0, y1)];
-    return { plan: q.plan, n, r, s, haut, sur, versPhoto: photo, x0, x1, y0, y1, P0, d, f, incl: V0.incl, roulis: V0.roulis, note: m.w, ecart: Math.hypot(m.a, m.b), coins: etire < 6.5 && coins.every((c) => c) ? coins : null, L: x1 - x0, R: y1 - y0, distance: Z };
+    const Z = 1 / Math.max(1e-6, en(q.p, q.mx, q.my)), P0 = ray(q.mx, q.my).map((k) => k * Z);
+    const poser = (n, r) => {
+      const s = croix(n, r), d = scal(n, P0);
+      const sur = (x, y) => { const u = ray(x, y), z = d / scal(n, u); if (!(z > 0)) return null; const P = [u[0] * z - P0[0], u[1] * z - P0[1], z - P0[2]]; return [scal(P, r), scal(P, s)]; };
+      const xs = [], ys = [], ws = [];
+      for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) if (q.corps[y * W + x]) { const c = sur(x + 0.5, y + 0.5); if (c) { xs.push(c[0]); ys.push(c[1]); ws.push(scal(n, ray(x, y)) / d); } }
+      xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
+      const x0 = xs[(xs.length * 0.002) | 0], x1 = xs[(xs.length * 0.998) | 0], y0 = ys[(ys.length * 0.002) | 0], y1 = ys[(ys.length * 0.998) | 0];
+      // tuiles bien plus grosses à un bout qu'à l'autre : plan mal deviné, on ne s'en sert pas
+      ws.sort((a, b) => a - b); const etire = (ws[(ws.length * 0.95) | 0] / ws[(ws.length * 0.05) | 0]) ** 1.5;
+      const photo = (a, b) => { const P = [0, 1, 2].map((k) => P0[k] + a * r[k] + b * s[k]); return P[2] > 0.02 * Z ? [cx + f * P[0] / P[2], cy + f * P[1] / P[2]] : null; };
+      const coins = [photo(x0, y0), photo(x1, y0), photo(x1, y1), photo(x0, y1)];
+      return { plan: q.plan, n, r, s, haut, sur, versPhoto: photo, x0, x1, y0, y1, P0, d, f, incl: V0.incl, roulis: V0.roulis, note: m.w, ecart: Math.hypot(m.a, m.b), coins: etire < 6.5 && coins.every((c) => c) ? coins : null, L: x1 - x0, R: y1 - y0, distance: Z };
+    };
+    // versant deviné trop en biais : il est redressé petit à petit vers l'appareil, juste assez pour y poser des tuiles
+    const rep = poser(m.n, m.r), face = unite(ray(q.mx, q.my)); let n = m.n, essaiDroit = rep;
+    for (let t = 0; t < 14 && !essaiDroit.coins; t++) { n = unite(n.map((v, k) => v + 0.05 * face[k])); essaiDroit = poser(n, sens(n, haut, m.t)); }
+    return essaiDroit.coins ? essaiDroit : rep;
   });
 }
 
