@@ -917,19 +917,25 @@ export function reperesVersants({ lum, W, H, V, masques, lignes }) {
       for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) for (let k = -1; k <= 1; k++) { const e = essai(q, V0.f, V0.ps[iq], m.a + i * pas, m.b + j * pas, haut, m.t + k * pas, true); if (e.w > o.w) o = e; }
       m = o;
     }
-    const { n, r } = m, s = croix(n, r);
     // le plan passe par le même point au centre du versant
-    const Z = 1 / Math.max(1e-6, en(q.p, q.mx, q.my)), P0 = ray(q.mx, q.my).map((k) => k * Z), d = scal(n, P0);
-    const sur = (x, y) => { const u = ray(x, y), z = d / scal(n, u); if (!(z > 0)) return null; const P = [u[0] * z - P0[0], u[1] * z - P0[1], z - P0[2]]; return [scal(P, r), scal(P, s)]; };
-    const xs = [], ys = [], ws = [];
-    for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) if (q.corps[y * W + x]) { const c = sur(x + 0.5, y + 0.5); if (c) { xs.push(c[0]); ys.push(c[1]); ws.push(scal(n, ray(x, y)) / d); } }
-    xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
-    const x0 = xs[(xs.length * 0.002) | 0], x1 = xs[(xs.length * 0.998) | 0], y0 = ys[(ys.length * 0.002) | 0], y1 = ys[(ys.length * 0.998) | 0];
-    // tuiles bien plus grosses à un bout qu'à l'autre : plan mal deviné, on ne s'en sert pas
-    ws.sort((a, b) => a - b); const etire = (ws[(ws.length * 0.95) | 0] / ws[(ws.length * 0.05) | 0]) ** 1.5;
-    const photo = (a, b) => { const P = [0, 1, 2].map((k) => P0[k] + a * r[k] + b * s[k]); return P[2] > 0.02 * Z ? [cx + f * P[0] / P[2], cy + f * P[1] / P[2]] : null; };
-    const coins = [photo(x0, y0), photo(x1, y0), photo(x1, y1), photo(x0, y1)];
-    return { plan: q.plan, n, r, s, haut, sur, versPhoto: photo, x0, x1, y0, y1, P0, d, f, incl: V0.incl, roulis: V0.roulis, note: m.w, ecart: Math.hypot(m.a, m.b), coins: etire < 6.5 && coins.every((c) => c) ? coins : null, L: x1 - x0, R: y1 - y0, distance: Z };
+    const Z = 1 / Math.max(1e-6, en(q.p, q.mx, q.my)), P0 = ray(q.mx, q.my).map((k) => k * Z);
+    const poser = (n, r) => {
+      const s = croix(n, r), d = scal(n, P0);
+      const sur = (x, y) => { const u = ray(x, y), z = d / scal(n, u); if (!(z > 0)) return null; const P = [u[0] * z - P0[0], u[1] * z - P0[1], z - P0[2]]; return [scal(P, r), scal(P, s)]; };
+      const xs = [], ys = [], ws = [];
+      for (let y = 0; y < H; y += 2) for (let x = 0; x < W; x += 2) if (q.corps[y * W + x]) { const c = sur(x + 0.5, y + 0.5); if (c) { xs.push(c[0]); ys.push(c[1]); ws.push(scal(n, ray(x, y)) / d); } }
+      xs.sort((a, b) => a - b); ys.sort((a, b) => a - b);
+      const x0 = xs[(xs.length * 0.002) | 0], x1 = xs[(xs.length * 0.998) | 0], y0 = ys[(ys.length * 0.002) | 0], y1 = ys[(ys.length * 0.998) | 0];
+      // tuiles bien plus grosses à un bout qu'à l'autre : plan mal deviné, on ne s'en sert pas
+      ws.sort((a, b) => a - b); const etire = (ws[(ws.length * 0.95) | 0] / ws[(ws.length * 0.05) | 0]) ** 1.5;
+      const photo = (a, b) => { const P = [0, 1, 2].map((k) => P0[k] + a * r[k] + b * s[k]); return P[2] > 0.02 * Z ? [cx + f * P[0] / P[2], cy + f * P[1] / P[2]] : null; };
+      const coins = [photo(x0, y0), photo(x1, y0), photo(x1, y1), photo(x0, y1)];
+      return { plan: q.plan, n, r, s, haut, sur, versPhoto: photo, x0, x1, y0, y1, P0, d, f, incl: V0.incl, roulis: V0.roulis, note: m.w, ecart: Math.hypot(m.a, m.b), coins: etire < 6.5 && coins.every((c) => c) ? coins : null, L: x1 - x0, R: y1 - y0, distance: Z };
+    };
+    // versant deviné trop en biais : il est redressé petit à petit vers l'appareil, juste assez pour y poser des tuiles
+    const rep = poser(m.n, m.r), face = unite(ray(q.mx, q.my)); let n = m.n, essaiDroit = rep;
+    for (let t = 0; t < 14 && !essaiDroit.coins; t++) { n = unite(n.map((v, k) => v + 0.05 * face[k])); essaiDroit = poser(n, sens(n, haut, m.t)); }
+    return essaiDroit.coins ? essaiDroit : rep;
   });
 }
 

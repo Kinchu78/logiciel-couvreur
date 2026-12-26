@@ -218,6 +218,27 @@ function couperFond(m, q, V, W, H) {
   }
 }
 
+// Vu de près, un arêtier passe parfois pour une cheminée ou un panneau : une longue bande de la même couleur que les tuiles d'à côté
+// est du toit. Mesuré sur 93 photos : 3 d'écart de couleur pour un arêtier, 11 et plus pour une vraie cheminée ou un vrai panneau.
+function oterFauxObjets(parties, lab, W, H) {
+  const N = W * H, u = new Uint8Array(N); for (let i = 0; i < N; i++) u[i] = parties[i] === POSE || parties[i] === CHEMINEE ? 1 : 0;
+  const { num, l } = morceaux(u, W, H), px = l.map(() => []); for (let i = 0; i < N; i++) if (u[i]) px[num[i]].push(i);
+  const milieu = (t) => [0, 1, 2].map((a) => { const v = Float32Array.from(t, (i) => lab[i * 3 + a]).sort(); return v[v.length >> 1]; });
+  for (const z of l) {
+    if (z.n < 30) continue;
+    const p = px[z.k]; let mx = 0, my = 0, xx = 0, yy = 0, xy = 0;
+    for (const i of p) { mx += i % W; my += (i / W) | 0; } mx /= z.n; my /= z.n;
+    for (const i of p) { const x = i % W - mx, y = ((i / W) | 0) - my; xx += x * x; yy += y * y; xy += x * y; }
+    const t = (xx + yy) / 2 / z.n, d = Math.sqrt(Math.max(0, t * t - (xx * yy - xy * xy) / z.n / z.n));
+    if (t + d < 17.6 * Math.max(0.1, t - d)) continue; // longueur < 4,2 fois la largeur : pas une bande
+    const e = Math.max(4, Math.round(0.02 * Math.max(W, H))), autour = [];
+    for (let y = Math.max(0, z.y0 - e); y <= Math.min(H - 1, z.y1 + e); y += 2) for (let x = Math.max(0, z.x0 - e); x <= Math.min(W - 1, z.x1 + e); x += 2) if (parties[y * W + x] === TOIT) autour.push(y * W + x);
+    if (autour.length < 20) continue;
+    const A = milieu(p), B = milieu(autour);
+    if (Math.hypot(...A.map((v, a) => v - B[a])) < 7) for (const i of p) parties[i] = TOIT;
+  }
+}
+
 // Une fenêtre de toit ou un panneau solaire est un rectangle posé dans la pente : le contour hésitant du modèle est remplacé
 // par ce rectangle, vu en perspective. Modifie les masques et les parties ; rend les coins de chaque rectangle, par versant.
 function redresserFenetres({ W, H, lab, parties, masques, reperes }) {
@@ -263,13 +284,22 @@ function etendue(t) {
 
 // L'égout est droit : une bosse étroite qui descend plus bas que lui des deux côtés (ombre sous le toit, bout de gouttière)
 // n'est pas du toit. On l'enlève ; un décroché plus large (appentis, aile plus basse) reste.
-function lisserEgout(m, q, W, H) {
-  if (!q || !q.coins) return; const N = W * H, nb = 240, pas = (q.x1 - q.x0) / nb, R = q.y1 - q.y0, bas = new Float32Array(nb).fill(NaN), num = new Int16Array(N).fill(-1), v = new Float32Array(N);
-  for (let i = 0; i < N; i++) if (m.masque[i]) { const p = q.sur(i % W + 0.5, ((i / W) | 0) + 0.5); if (!p) continue; const b = Math.floor((p[0] - q.x0) / pas); if (b < 0 || b >= nb) continue; num[i] = b; v[i] = p[1]; if (!(bas[b] >= p[1])) bas[b] = p[1]; }
+function lisserEgout(m, q, parties, W, H) {
+  if (!q || !q.coins) return; const N = W * H, nb = 240, pas = (q.x1 - q.x0) / nb, R = q.y1 - q.y0, bas = new Float32Array(nb).fill(NaN), der = new Int32Array(nb), num = new Int16Array(N).fill(-1), v = new Float32Array(N);
+  for (let i = 0; i < N; i++) if (m.masque[i]) { const p = q.sur(i % W + 0.5, ((i / W) | 0) + 0.5); if (!p) continue; const b = Math.floor((p[0] - q.x0) / pas); if (b < 0 || b >= nb) continue; num[i] = b; v[i] = p[1]; if (!(bas[b] >= p[1])) { bas[b] = p[1]; der[b] = i; } }
   const l = Math.round(0.14 * nb), mini = new Float32Array(nb).fill(NaN), net = new Float32Array(nb).fill(NaN);
   for (let b = 0; b + l <= nb; b++) { let t = Infinity; for (let c = b; c < b + l; c++) if (bas[c] < t) t = bas[c]; mini[b] = t; }
   for (let b = 0; b < nb; b++) for (let c = Math.max(0, b - l + 1); c <= Math.min(b, nb - l); c++) if (!(net[b] >= mini[c])) net[b] = mini[c];
-  for (let i = 0; i < N; i++) { const b = num[i]; if (b < 0 || Number.isNaN(net[b])) continue; const e = bas[b] - net[b]; if (e > 0.008 * R && e < 0.2 * R && v[i] > net[b]) { m.masque[i] = 0; m.aire--; } }
+  // un bout de toit plus bas que ses voisins, entre deux lucarnes par exemple, a sa propre gouttière juste en dessous : il reste
+  const trop = new Uint8Array(nb), g = Math.max(4, Math.round(0.012 * Math.max(W, H)));
+  for (let b = 0; b < nb; b++) {
+    const e = bas[b] - net[b]; if (!(e > 0.008 * R && e < 0.2 * R)) continue;
+    let c = b; while (c + 1 < nb && bas[c + 1] - net[c + 1] > 0.008 * R && bas[c + 1] - net[c + 1] < 0.2 * R) c++;
+    let sous = 0, haut = 0; for (let t = b; t <= c; t++) { haut += (bas[t] - net[t]) / (c - b + 1); for (let y = 1; y <= g; y++) if (parties[der[t] + y * W] === GOUTTIERE) { sous++; break; } }
+    if (haut < 0.08 * R || sous < 0.35 * (c - b + 1)) trop.fill(1, b, c + 1);
+    b = c;
+  }
+  for (let i = 0; i < N; i++) { const b = num[i]; if (b >= 0 && trop[b] && v[i] > net[b]) { m.masque[i] = 0; m.aire--; } }
 }
 
 // Une rive prolongée tout droit coupe ce qui dépasse. Le toit du voisin, qui file jusqu'au bord de la photo, s'en va ; une
@@ -294,6 +324,7 @@ export function facesParParties({ W, H, lab, lum, passes }) {
   { const pose = new Uint8Array(N); for (let i = 0; i < N; i++) pose[i] = parties[i] === POSE ? 1 : 0; const { num, l } = morceaux(pose, W, H), a = l.map(() => 0), b = l.map(() => 0);
     for (let i = 0; i < N; i++) if (pose[i]) { a[num[i]] += lab[i * 3 + 1]; b[num[i]] += lab[i * 3 + 2]; }
     for (let i = 0; i < N; i++) if (pose[i]) { const k = num[i], n = l[k].n; if (b[k] > 15 * n && Math.hypot(a[k], b[k]) > 25 * n) parties[i] = TOIT; } }
+  oterFauxObjets(parties, lab, W, H);
   const maison = toitDeLaMaison(parties, W, H, profondeurEn(loin, W)); if (!maison) return null;
   const { toit } = maison, carte = new Float32Array(N), garde = new Uint8Array(N), ciel = new Uint8Array(N), autre = new Uint8Array(N);
   // toits laissés de côté (voisin, fond) : ni versant, ni tuile
@@ -315,7 +346,7 @@ export function facesParParties({ W, H, lab, lum, passes }) {
   finirEgout({ W, H, masques, reperes, lab, exclu: garde, murs, ciel });
   // (un petit versant a un repère trop incertain)
   const grand = Math.max(...masques.map((m) => m.aire)), gros = masques.map((m) => m.aire > 0.2 * grand);
-  masques.forEach((m, k) => { if (gros[k]) lisserEgout(m, reperes[k], W, H); }); finirFaitage({ W, H, masques, reperes: reperes.map((q, k) => (gros[k] ? q : null)) });
+  masques.forEach((m, k) => { if (gros[k]) lisserEgout(m, reperes[k], parties, W, H); }); finirFaitage({ W, H, masques, reperes: reperes.map((q, k) => (gros[k] ? q : null)) });
   const avant = masques.map((m) => Uint8Array.from(m.masque)), aretes = prolongerBords({ W, H, masques, reperes, aretes: aretesVersants({ W, H, masques, lignes, regle, ciel, reperes }) });
   masques.forEach((m, k) => trierCoupes(m, avant[k], W, H));
   const tout = new Uint8Array(N); for (const m of masques) for (let i = 0; i < N; i++) if (m.masque[i]) tout[i] = 1;
