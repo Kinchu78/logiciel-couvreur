@@ -127,6 +127,15 @@ function dessinerLucarnes(plan, profil, alpha, clarte, cote, W, H) {
   }
 }
 
+// Pixels d'un quadrilatère convexe
+function remplirQuad(q, W, H, f) {
+  const xs = q.map((c) => c[0]), ys = q.map((c) => c[1]);
+  for (let y = Math.max(0, Math.floor(Math.min(...ys))); y <= Math.min(H - 1, Math.max(...ys)); y++) for (let x = Math.max(0, Math.floor(Math.min(...xs))); x <= Math.min(W - 1, Math.max(...xs)); x++) {
+    let g = 0, d = 0; for (let a = 0; a < 4; a++) { const b = (a + 1) % 4; if ((xs[b] - xs[a]) * (y + 0.5 - ys[a]) - (ys[b] - ys[a]) * (x + 0.5 - xs[a]) > 0) g++; else d++; }
+    if (!g || !d) f(y * W + x);
+  }
+}
+
 // Pixels couverts par chaque petit pan des lucarnes d'un versant fini (js/lucarnes.js)
 function pansDesPetitsToits(geo, alpha, petit, W, H) {
   for (const l of geo.petitsToits) for (const f of l.faces) {
@@ -282,6 +291,8 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   const L = new Float32Array(N), petit = new Uint8Array(N);
   for (let i = 0; i < N; i++) L[i] = 0.299 * src[i * 4] + 0.587 * src[i * 4 + 1] + 0.114 * src[i * 4 + 2];
   for (const geo of new Set(geos)) if (geo.petitsToits && geo.petitsToits.length) pansDesPetitsToits(geo, alpha, petit, W, H);
+  // fenêtres de toit et panneaux : presque à plat, donc presque pas d'ombre
+  const plat = new Uint8Array(N); for (const geo of new Set(geos)) for (const q of geo.plats || []) remplirQuad(q, W, H, (i) => { plat[i] = 1; });
   // chaque versant (parfois en plusieurs morceaux, coupé par une lucarne ou une échelle) et ce qui est posé dessus
   const versants = new Map();
   for (const [p, geo] of geos.entries()) {
@@ -292,7 +303,7 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
     v.morceaux.push(p); versants.set(cle, v);
     if (geo.lucarnes && geo.lucarnes.length) lucarnes.add(geo);
   }
-  for (const v of versants.values()) v.objets = objetsDuVersant(v.Hm, v.geo.largeurBas, v.geo.rampant, (i) => (petit[i] ? 2 : alpha[i] > 0.5 && v.morceaux.includes(panIdx[i]) ? 1 : 0), W, H);
+  for (const v of versants.values()) v.objets = objetsDuVersant(v.Hm, v.geo.largeurBas, v.geo.rampant, (i) => (petit[i] ? 2 : alpha[i] > 0.5 && v.morceaux.includes(panIdx[i]) ? 1 : plat[i] ? 3 : 0), W, H);
   // côté du soleil : d'après l'ombre des lucarnes sur l'ancien toit, sinon d'après les versants les plus clairs
   let cote = 0; for (const v of versants.values()) if (!cote && v.objets && !v.morceaux.some((p) => pans[p].chantier)) cote = coteDesOmbres(v.objets, v.Hm, L, W, H);
   const soleilFranc = cote !== 0; if (!cote) for (const v of versants.values()) cote = v.geo.cote || cote;

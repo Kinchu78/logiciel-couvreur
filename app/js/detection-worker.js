@@ -6,7 +6,8 @@ ort.env.wasm.wasmPaths = new URL('../vendor/ort/', import.meta.url).href;
 ort.env.wasm.numThreads = self.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1;
 
 const MODELE = new URL('../modele/slimsam/', import.meta.url).href;
-const PROFONDEUR = new URL('../modele/profondeur/profondeur_quantized.onnx', import.meta.url).href;
+const PROFONDEUR = new URL('../modele/profondeur/profondeur_parties.onnx', import.meta.url).href;
+const PARTIES = new URL('../modele/profondeur/tete_parties.onnx', import.meta.url).href;
 let encodeur = null, decodeur = null, tete = null;
 let embeddings = null; // { cle, emb, pos }
 
@@ -78,6 +79,24 @@ async function profondeur({ pixels, w, h }) {
   } finally { await s.release(); }
 }
 
+// Parties de la maison : les mesures internes du modèle de profondeur (3 couches) et la photo passent dans une petite tête
+// apprise (outils/entrainement), qui rend pour chaque point la chance d'être tuile, cheminée, fenêtre de toit, mur, ciel,
+// arbre ou gouttière. « garder » : une deuxième lecture suit, on ne recharge pas le modèle.
+const JETONS = ['/depth_head/Reshape_1_output_0', '/depth_head/Reshape_2_output_0', '/depth_head/Reshape_3_output_0'];
+let fond = null, teteParties = null;
+async function parties({ pixels, w, h, garder }) {
+  if (encodeur) { await encodeur.release(); encodeur = null; }
+  try {
+    fond ||= await ort.InferenceSession.create(PROFONDEUR, { executionProviders: ['wasm'] });
+    teteParties ||= await ort.InferenceSession.create(PARTIES, { executionProviders: ['wasm'] });
+    const n = w * h, x = new Float32Array(3 * n), y = new Float32Array(3 * n);
+    for (let i = 0; i < n; i++) for (let c = 0; c < 3; c++) { const v = pixels[i * 4 + c] / 255; y[c * n + i] = v; x[c * n + i] = (v - MOY[c]) / ECART[c]; }
+    const r = await fond.run({ pixel_values: new ort.Tensor('float32', x, [1, 3, h, w]) }, ['predicted_depth', ...JETONS]);
+    const t = await teteParties.run({ t0: r[JETONS[0]], t1: r[JETONS[1]], t2: r[JETONS[2]], photo: new ort.Tensor('float32', y, [1, 3, h, w]) });
+    return { d: r.predicted_depth.data, p: t.parties.data, ph: t.parties.dims[2], pw: t.parties.dims[3] };
+  } finally { if (!garder && fond) { await fond.release(); fond = null; } }
+}
+
 self.onmessage = async (e) => {
   const { id, type } = e.data;
   try {
@@ -90,6 +109,9 @@ self.onmessage = async (e) => {
     } else if (type === 'profondeur') {
       const d = await profondeur(e.data);
       self.postMessage({ id, ok: true, d }, [d.buffer]);
+    } else if (type === 'parties') {
+      const r = await parties(e.data);
+      self.postMessage({ id, ok: true, ...r }, [r.d.buffer, r.p.buffer]);
     } else if (type === 'decoder') {
       const r = await decoder(e.data);
       self.postMessage({ id, ok: true, ...r }, [r.masques.buffer]);

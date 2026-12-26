@@ -9,8 +9,9 @@ const flouter = (v, w, h, r) => { // moyenne glissante sur chaque axe
   return o;
 };
 
-// Grille du versant : 1 = ses tuiles, 2 = petit toit d'une lucarne, 0 = autre chose ; et les objets posés dessus
-// Hm : mètres → photo (0 en haut à gauche du versant) ; large × ramp : ses côtés en mètres ; etat(i) : 0, 1 ou 2 au pixel i
+// Grille du versant : 1 = ses tuiles, 2 = petit toit d'une lucarne, 3 = fenêtre de toit ou panneau, 0 = autre chose ; et les
+// objets posés dessus
+// Hm : mètres → photo (0 en haut à gauche du versant) ; large × ramp : ses côtés en mètres ; etat(i) : 0, 1, 2 ou 3 au pixel i
 export function objetsDuVersant(Hm, large, ramp, etat, W, H) {
   const e = Math.max(0.05, Math.max(large, ramp) / 420), w = Math.ceil(large / e), h = Math.ceil(ramp / e), G = new Uint8Array(w * h), objet = new Uint8Array(w * h);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
@@ -23,11 +24,11 @@ export function objetsDuVersant(Hm, large, ramp, etat, W, H) {
   // hauteur au-dessus des tuiles : une lucarne sort du toit de plus en plus en descendant, une fenêtre de toit à peine
   const vu = new Uint8Array(w * h), haut = new Float32Array(w * h), zones = [];
   for (let s = 0; s < w * h; s++) {
-    if (!objet[s] || vu[s]) continue; const pile = [s], z = []; vu[s] = 1; let petit = 0;
-    while (pile.length) { const i = pile.pop(), x = i % w; z.push(i); if (G[i] === 2) petit++; for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < w * h && objet[j] && !vu[j]) { vu[j] = 1; pile.push(j); } }
+    if (!objet[s] || vu[s]) continue; const pile = [s], z = []; vu[s] = 1; let petit = 0, plat = 0;
+    while (pile.length) { const i = pile.pop(), x = i % w; z.push(i); if (G[i] === 2) petit++; else if (G[i] === 3) plat++; for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, i - w, i + w]) if (j >= 0 && j < w * h && objet[j] && !vu[j]) { vu[j] = 1; pile.push(j); } }
     const aire = z.length * e * e; if (aire < 0.06) { for (const i of z) objet[i] = 0; continue; }
     let y0 = h, x0 = w, x1 = 0; for (const i of z) { y0 = Math.min(y0, (i / w) | 0); x0 = Math.min(x0, i % w); x1 = Math.max(x1, i % w); }
-    const bas = !petit && aire < 1.7; for (const i of z) haut[i] = bas ? 0.12 : Math.min(1, 0.6 * (((i / w) | 0) - y0 + 1) * e);
+    const bas = plat > 0.5 * z.length || (!petit && aire < 1.7); for (const i of z) haut[i] = bas ? 0.12 : Math.min(1, 0.6 * (((i / w) | 0) - y0 + 1) * e);
     zones.push({ x0, x1, y0, z, bas });
   }
   return zones.length ? { e, w, h, G, objet, haut, zones } : null;
