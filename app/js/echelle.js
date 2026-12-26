@@ -260,7 +260,7 @@ export function echelleVersants(photo, versants) {
         const e = Math.exp(k0 + (i + o) * PAS), k = Math.exp(notes[j].pli[i + marge + o] * PAS), ramp = e * k * v.R; ecarts.push(bon(v) ? e : 0); plis.push(k);
         s += poids / tot * m;
         // garde-fou : le rampant d'une maison fait le plus souvent entre 3 et 10 m
-        if (poids && v.aire === grand) s -= 1.2 * Math.max(0, Math.log(3.5 / ramp));
+        if (poids && v.aire === grand) s -= 1.2 * (Math.max(0, Math.log(3.5 / ramp)) + Math.max(0, Math.log(ramp / 12)));
         if (v.aire > 0.3 * grand) s -= poids / tot * Math.min(1.5, 0.13 * (Math.log(ramp / 5.5) / 0.5) ** 2 + 0.05 * Math.max(0, Math.log(e * v.L / 16) / 0.5) ** 2 + 0.12 * Math.max(0, Math.log(6 / (e * v.L)) / 0.5) ** 2);
         // une lucarne ordinaire fait entre 1,2 m et 2,2 m de large à l'égout, une grande lucarne à deux fenêtres un peu plus
         const lu = v.lucarnes || []; for (const l of lu) { const [c, t] = l.faces.length > 1 || l.aretes.some((a) => a.type === 'aretier') ? [1.6, 0.3] : [2.4, 0.4]; s -= poids / tot * Math.min(0.8, 0.12 * (Math.log(e * l.faces[l.faces.length - 1].L / c) / t) ** 2) / lu.length; }

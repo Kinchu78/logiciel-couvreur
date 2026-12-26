@@ -17,18 +17,19 @@ function doser(p, B, F) {
 }
 
 // src : pixels de la photo ; couvre : masque 0..1 ; actif(i) : ce morceau de contour doit être relu
+// fin : le masque suit déjà la photo au pixel près ; le bord ne bouge alors que d'un pixel ou deux et les coins restent vifs
 // rend { alpha, fond } : part de tuile neuve par pixel, et photo où le mélange avec l'ancien toit est retiré du bord
-export function detourer(src, couvre, alpha, W, H, actif) {
+export function detourer(src, couvre, alpha, W, H, actif, fin = false) {
   const N = W * H, fond = new Uint8ClampedArray(src), R = Math.max(5, Math.round(Math.max(W, H) * 0.006)), plein = (i) => couvre[i] > 0.5;
   const contour = [];
   for (let y = 2; y < H - 2; y++) for (let x = 2; x < W - 2; x++) { const i = y * W + x; if (plein(i) && !(plein(i - 1) && plein(i + 1) && plein(i - W) && plein(i + W)) && actif(i)) contour.push(i); }
   if (!contour.length) return { alpha, fond };
   // sens « vers le dehors » : pente du masque sur une petite fenêtre
-  const num = new Int32Array(N).fill(-1), nx = new Float32Array(contour.length), ny = new Float32Array(contour.length);
+  const voisin = fin ? 3 : 6, num = new Int32Array(N).fill(-1), nx = new Float32Array(contour.length), ny = new Float32Array(contour.length);
   contour.forEach((i, k) => {
     num[i] = k; const x = i % W, y = (i / W) | 0; let gx = 0, gy = 0;
-    for (let b = -6; b <= 6; b++) for (let a = -6; a <= 6; a++) { if (a * a + b * b > 40) continue; const u = x + a, v = y + b; if (u >= 0 && v >= 0 && u < W && v < H && !plein(v * W + u)) { gx += a; gy += b; } }
-    const g = Math.hypot(gx, gy); if (g > 30) { nx[k] = gx / g; ny[k] = gy / g; }
+    for (let b = -voisin; b <= voisin; b++) for (let a = -voisin; a <= voisin; a++) { if (a * a + b * b > voisin * voisin + 4) continue; const u = x + a, v = y + b; if (u >= 0 && v >= 0 && u < W && v < H && !plein(v * W + u)) { gx += a; gy += b; } }
+    const g = Math.hypot(gx, gy); if (g > (fin ? 6 : 30)) { nx[k] = gx / g; ny[k] = gy / g; }
   });
   // couleur moyenne à la distance t du contour, le long du bord
   const lire = (x, y, a, b, t, demi) => {
@@ -57,17 +58,17 @@ export function detourer(src, couvre, alpha, W, H, actif) {
     if (!Number.isNaN(pos[k])) derriere[k] = { B, F, net };
   });
   // alignement : médiane des bords voisins, mesurés le long de la même normale
-  const net = new Float32Array(contour.length).fill(NaN), dernier = Math.max(8, 2 * R - 4);
+  const net = new Float32Array(contour.length).fill(NaN), dernier = fin ? 5 : Math.max(8, 2 * R - 4), aligne = fin ? 0.94 : 0.9;
   contour.forEach((i, k) => {
     if (!nx[k] && !ny[k]) return; const x = i % W, y = (i / W) | 0, l = []; let tous = 0;
-    for (let b = -dernier; b <= dernier; b++) for (let a = -dernier; a <= dernier; a++) { const u = x + a, v = y + b; if (u < 0 || v < 0 || u >= W || v >= H) continue; const q = num[v * W + u]; if (q < 0 || nx[q] * nx[k] + ny[q] * ny[k] < 0.9) continue; tous++; if (!Number.isNaN(pos[q])) l.push((a + nx[q] * pos[q]) * nx[k] + (b + ny[q] * pos[q]) * ny[k]); }
-    if (l.length < 4 || l.length < 0.3 * tous) return; l.sort((p, q) => p - q); const m = l[l.length >> 1], q1 = l[l.length >> 2], q3 = l[(3 * l.length) >> 2]; if (q3 - q1 < 3.5) net[k] = m;
+    for (let b = -dernier; b <= dernier; b++) for (let a = -dernier; a <= dernier; a++) { const u = x + a, v = y + b; if (u < 0 || v < 0 || u >= W || v >= H) continue; const q = num[v * W + u]; if (q < 0 || nx[q] * nx[k] + ny[q] * ny[k] < aligne) continue; tous++; if (!Number.isNaN(pos[q])) l.push((a + nx[q] * pos[q]) * nx[k] + (b + ny[q] * pos[q]) * ny[k]); }
+    if (l.length < 4 || l.length < 0.3 * tous) return; l.sort((p, q) => p - q); const m = l[l.length >> 1], q1 = l[l.length >> 2], q3 = l[(3 * l.length) >> 2]; if (q3 - q1 < 3.5) net[k] = fin ? Math.max(-0.4, Math.min(1.5, m)) : m;
   });
   // coins et passages illisibles : on prolonge le bord voisin de même sens
   const lisible = Float32Array.from(net);
   contour.forEach((i, k) => {
     if (!Number.isNaN(net[k]) || (!nx[k] && !ny[k])) return; const x = i % W, y = (i / W) | 0; let m = NaN, dm = 1e9;
-    for (let b = -dernier; b <= dernier; b++) for (let a = -dernier; a <= dernier; a++) { const u = x + a, v = y + b; if (u < 0 || v < 0 || u >= W || v >= H) continue; const q = num[v * W + u], d = a * a + b * b; if (q < 0 || d >= dm || Number.isNaN(lisible[q]) || nx[q] * nx[k] + ny[q] * ny[k] < 0.85) continue; const p = (a + nx[q] * lisible[q]) * nx[k] + (b + ny[q] * lisible[q]) * ny[k]; if (Math.abs(p) < R + 2) { m = p; dm = d; } }
+    for (let b = -dernier; b <= dernier; b++) for (let a = -dernier; a <= dernier; a++) { const u = x + a, v = y + b; if (u < 0 || v < 0 || u >= W || v >= H) continue; const q = num[v * W + u], d = a * a + b * b; if (q < 0 || d >= dm || Number.isNaN(lisible[q]) || nx[q] * nx[k] + ny[q] * ny[k] < (fin ? aligne : 0.85)) continue; const p = (a + nx[q] * lisible[q]) * nx[k] + (b + ny[q] * lisible[q]) * ny[k]; if (Math.abs(p) < R + 2) { m = p; dm = d; } }
     net[k] = m;
   });
   // chaque pixel de la bande suit le point du contour le plus proche
@@ -88,7 +89,7 @@ export function detourer(src, couvre, alpha, W, H, actif) {
     if (dist[i] > 2 * R + 4 || (plein(i) && dist[i] > DEDANS + 1)) continue;
     // au coin du toit, le bord ne se prolonge pas au-delà de ses deux côtés
     sortie[i] = plein(i) ? a : Math.min(a, Math.max(0, (Math.max(0, net[k]) - dist[i]) / 1.4 + 0.8));
-    if (d < net[k] - 2 || d > net[k] + 5) continue; const c = derriere[k] || proche(k); if (!c) continue;
+    if (d < net[k] - 2 || d > net[k] + (fin ? 2 : 5)) continue; const c = derriere[k] || proche(k); if (!c) continue;
     // sous le bord : couleur de derrière ; juste après : seulement là où il reste de la teinte de l'ancien toit
     const o = i * 4; if (d < net[k] + 0.3 || reste([src[o], src[o + 1], src[o + 2]], c, d - net[k])) for (let q = 0; q < 3; q++) fond[o + q] = c.B[q];
   }

@@ -81,7 +81,7 @@ async function profondeur({ pixels, w, h }) {
 
 // Parties de la maison : les mesures internes du modèle de profondeur (3 couches) et la photo passent dans une petite tête
 // apprise (outils/entrainement), qui rend pour chaque point la chance d'être tuile, cheminée, fenêtre de toit, mur, ciel,
-// arbre ou gouttière. « garder » : une deuxième lecture suit, on ne recharge pas le modèle.
+// arbre ou gouttière. « garder » : une autre lecture suit, on ne recharge pas le modèle.
 const JETONS = ['/depth_head/Reshape_1_output_0', '/depth_head/Reshape_2_output_0', '/depth_head/Reshape_3_output_0'];
 let fond = null, teteParties = null;
 async function parties({ pixels, w, h, garder }) {

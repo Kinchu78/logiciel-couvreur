@@ -714,6 +714,9 @@ export function reunirVersants(V, num, abords, W, H) {
     const n = plans.map(() => 0); for (const c of sur) n[lab[c]]++;
     // petit morceau peu tourné (moins de 40°) : il suit le grand
     const chef = n.indexOf(Math.max(...n)); plans.forEach((q, k) => { if (k !== chef && n[k] && n[k] < 0.12 * n[chef] && angle(q.n, plans[chef].n) < 40) { for (const c of tout) if (lab[c] === k) lab[c] = chef; n[k] = 0; } });
+    // tache entourée par un seul versant (bosse de la profondeur, ombre) : ce n'est pas un versant
+    const tour = plans.map(() => new Map()); for (const c of tout) { const k = lab[c]; if (!(k >= 0 && k < K)) continue; for (const v of [c - 1, c + 1, c - w, c + w]) if (v >= 0 && v < w * h && lab[v] !== k) tour[k].set(lab[v], (tour[k].get(lab[v]) || 0) + 1); }
+    plans.forEach((q, k) => { if (!n[k] || k === chef || !tour[k]) return; let s = 0, g = -1; for (const [v, c] of tour[k]) { s += c; if (v >= 0 && v < K && (g < 0 || c > tour[k].get(g))) g = v; } if (g < 0 || n[k] > 0.2 * n[g] || tour[k].get(g) < 0.8 * s) return; for (const c of tout) if (lab[c] === k) lab[c] = g; n[g] += n[k]; n[k] = 0; });
     const gros = n.map((v, k) => k).filter((k) => n[k] > 0.06 * sur.length).sort((a, b) => n[b] - n[a]); if (gros.length < 2 || sur.length < 40) continue;
     let ang = 0; for (const a of gros) for (const b of gros) ang = Math.max(ang, angle(plans[a].n, plans[b].n));
     if (ang > 34) continue;
@@ -868,8 +871,9 @@ export function reperesVersants({ lum, W, H, V, masques, lignes }) {
     const rare = tr.filter((_, i) => i % 4 === 0), X = [lot(rare, rare.reduce((q, t) => q + t[4], 0)), lot(tr, ptr)];
     // quelques points du contour : un plan vu par la tranche (ou qui passe derrière l'appareil) est refusé
     const c = contour(corps, W, H), tour = c.filter((_, i) => i % Math.max(1, Math.round(c.length / 24)) === 0).map(([x, y]) => [(x - cx) / G, (y - cy) / G]);
-    // plan estimé, vu avec la focale f, penché de a et b degrés
-    const base = (f) => { const n0 = unite([f * G * p[0], f * G * p[1], en(p, cx, cy)]), e1 = unite(croix(n0, [0, 0, 1])), e2 = croix(n0, e1); return (a, b) => unite([0, 1, 2].map((k) => n0[k] + Math.tan(a * RAD) * e1[k] + Math.tan(b * RAD) * e2[k])); };
+    // plan estimé, vu avec la focale f, penché de a et b degrés ; deviné trop rasant, il est d'abord redressé vers l'appareil
+    const vers = unite([(mx - cx) / G, (my - cy) / G, 1]), rasante = (n, f) => Math.min(...tour.map(([x, y]) => (n[0] * x + n[1] * y + n[2] * f) / Math.hypot(x, y, f)));
+    const base = (f) => { let n0 = unite([f * G * p[0], f * G * p[1], en(p, cx, cy)]); if (rasante(n0, f) < 0.05) for (let t = 0; t < 30 && rasante(n0, f) < 0.1; t++) n0 = unite(n0.map((v, k) => v + 0.05 * vers[k])); const e1 = unite(croix(n0, [0, 0, 1])), e2 = croix(n0, e1); return (a, b) => unite([0, 1, 2].map((k) => n0[k] + Math.tan(a * RAD) * e1[k] + Math.tan(b * RAD) * e2[k])); };
     const reg = regularites(lum, coeur, W, H).map((o) => ({ x: (o.x - cx) / G, y: (o.y - cy) / G, M: o.M }));
     return { plan, corps, aire, p, mx, my, X, reg, tour, base, poids: Math.sqrt(aire) };
   });

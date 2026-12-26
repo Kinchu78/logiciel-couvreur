@@ -22,17 +22,28 @@ POIDS = torch.tensor([.7, 1.2, 3., 3., 1., .8, .8, 2.2])
 FINES = (1, 2, 3, 7)  # toit, cheminée, posé sur le toit, gouttière
 
 
+def dans_le_toit(lab, portee=41):
+    """Mur, cheminée, fenêtre ou gouttière pris dans le toit (lucarnes, souches) : du toit tout près, des deux côtés ou
+    au-dessus et d'un côté. C'est le plus difficile, surtout un pignon en brique de la couleur des tuiles."""
+    def avant(t):  # du toit parmi les « portee » points qui précèdent, sur la ligne
+        s = np.pad(np.cumsum(t, 1), ((0, 0), (portee + 1, 0)))[:, :t.shape[1] + portee]
+        return s[:, portee:] > s[:, :-portee]
+    toit = lab == TOIT
+    gauche, droite, haut = avant(toit), avant(toit[:, ::-1])[:, ::-1], avant(toit.T).T
+    return np.isin(lab, (2, 3, 4, 7)) & ((gauche & droite) | (haut & (gauche | droite)))
+
+
 def preparer(photo, apprendre):
-    e, echelle, image, lab = photo
+    e, echelle, image, lab, dedans = photo
     e = torch.from_numpy(e.astype(np.float32) * echelle)
     image = torch.from_numpy(image.copy()).permute(2, 0, 1).float() / 255
     lab = torch.from_numpy(lab.copy()).long()
     if apprendre:
-        # une fenêtre au hasard, souvent sur le toit : les mesures viennent déjà de toute la photo, et c'est plus rapide
+        # une fenêtre au hasard, souvent sur le toit ou une lucarne : les mesures viennent déjà de toute la photo
         h, w = e.shape[-2:]
         a, b = min(h, random.randint(16, 24)), min(w, random.randint(16, 24))
-        ys, xs = torch.nonzero(lab == TOIT, as_tuple=True)
-        if len(ys) and random.random() < .7:
+        ys, xs = dedans if len(dedans[0]) > 60 and random.random() < .45 else torch.nonzero(lab == TOIT, as_tuple=True)
+        if len(ys) and random.random() < .8:
             q = random.randrange(len(ys))
             y, x = int(ys[q]) // 14 - random.randrange(a), int(xs[q]) // 14 - random.randrange(b)
         else:
@@ -48,9 +59,10 @@ def preparer(photo, apprendre):
 def perte(notes, lab):
     h = F.interpolate(notes, size=lab.shape[-2:], mode='bilinear', align_corners=False)
     erreur = F.cross_entropy(h, lab, weight=POIDS, reduction='none')
-    # les bords du toit comptent plus : c'est là que les défauts se voient
+    # les bords du toit et ce qui est pris dedans comptent plus : c'est là que les défauts se voient
     toit = (lab == TOIT).float()[:, None]
     bord = 1 + 1.5 * (F.max_pool2d(toit, 9, 1, 4) + F.max_pool2d(-toit, 9, 1, 4))[:, 0]
+    bord = bord + 2.5 * torch.from_numpy(np.stack([dans_le_toit(v) for v in lab.numpy()])).float()
     total = (erreur * bord).sum() / bord.sum()
     p, ecarts = h.softmax(1), []
     for c in FINES:
@@ -84,7 +96,10 @@ def main():
     ids = sorted({numero(f) for f in fichiers})
     random.Random(3).shuffle(ids)
     cote = set(ids[:max(8, len(ids) // 12)])
-    lire = lambda f: [np.load(f)[k] for k in ('e', 'sc', 'i', 'l')]
+
+    def lire(f):
+        z = np.load(f)
+        return [*(z[k] for k in ('e', 'sc', 'i', 'l')), np.nonzero(dans_le_toit(z['l']))]
     appris = [lire(f) for f in fichiers if numero(f) not in cote]
     essai = [lire(f) for f in fichiers if numero(f) in cote]
     modele = Parties().to(memory_format=torch.channels_last)

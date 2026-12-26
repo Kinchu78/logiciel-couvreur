@@ -3,7 +3,7 @@ import { analyserVersants, toitParVersants, reperesVersants, calerBords, finirCi
 import { trierTuiles, ajusterCouleur } from './couleur.js';
 import { ajouterLiteaux, pixelsLiteaux, recollerVersants } from './liteaux.js';
 import { finirEgout, finirFaitage, rognerMur } from './egout.js';
-import { facesParParties, toitDeLaMaison, assembler, plusProbable, profondeurEn, POSE } from './parties.js';
+import { facesParParties, toitDeLaMaison, lecturesDePres, assembler, plusProbable, profondeurEn, POSE } from './parties.js';
 import { petitsToits } from './lucarnes.js';
 import { prolongerBords } from './rives.js';
 
@@ -635,7 +635,7 @@ async function facesParVersants(photo, faces, carte, liteaux) {
 }
 
 // Versants → faces : contour, repère de pose, lucarnes et arêtes
-function sortirFaces({ W, H, masques, reperes, aretes, lucarnes, plats, toit, lum, liteaux }) {
+function sortirFaces({ W, H, masques, reperes, aretes, lucarnes, plats, toit, lum, liteaux, precis }) {
   const N = W * H, out = [];
   // joues vues de côté : du mur ou du bardage, pas des tuiles
   for (const l of lucarnes.flat()) {
@@ -647,7 +647,7 @@ function sortirFaces({ W, H, masques, reperes, aretes, lucarnes, plats, toit, lu
     const q = reperes[k]; if (m.aire < N * 0.0008) return;
     let bois = 0; if (liteaux) for (let i = 0; i < N; i++) if (m.masque[i] && liteaux[i]) bois++;
     out.push({ masque: m.masque, aire: m.aire, proba: 0.9, etroit: false, mesures: null, chantier: bois > 0.12 * m.aire,
-      versant: q.coins && { coins: q.coins, L: q.L, R: q.R, focale: q.f, haut: q.haut, cote, lucarnes: lucarnes[k], plats: plats ? plats[k] : [], aretes: aretes.filter((a) => a.versant === k).map(({ type, p, q: b, dp, dq, long, nx, ny, bord, debut }) => ({ type, p, q: b, dp, dq, long, nx, ny, bord, debut })) } });
+      versant: q.coins && { coins: q.coins, L: q.L, R: q.R, focale: q.f, haut: q.haut, cote, precis: !!precis, lucarnes: lucarnes[k], plats: plats ? plats[k] : [], aretes: aretes.filter((a) => a.versant === k).map(({ type, p, q: b, dp, dq, long, nx, ny, bord, debut }) => ({ type, p, q: b, dp, dq, long, nx, ny, bord, debut })) } });
   });
   return out;
 }
@@ -663,17 +663,19 @@ async function lireParties(photo, cadre, garder) {
 }
 
 // Toutes les faces d'un toit fini, d'après les parties de la maison : une lecture de la photo entière pour trouver la
-// maison, une autre de près sur son toit. Null si aucun toit n'est vu.
+// maison, une autre sur elle, puis de près, moitié par moitié, sur son toit. Null si aucun toit n'est vu.
 async function facesDesParties(photo, progression) {
   const W = photo.width, H = photo.height, N = W * H, entiere = await lireParties(photo, [0, 0, W, H], true);
   progression?.(0.55);
   const maison = toitDeLaMaison(plusProbable(assembler([entiere], W, H), N), W, H, profondeurEn(entiere, W)); if (!maison) return null;
-  const [x0, y0, x1, y1] = maison.cadre, passes = [entiere];
-  if ((x1 - x0) * (y1 - y0) < 0.92 * N) passes.push(await lireParties(photo, maison.cadre, false));
-  progression?.(0.8);
+  const [x0, y0, x1, y1] = maison.cadre, passes = [entiere, (x1 - x0) * (y1 - y0) < 0.92 * N ? await lireParties(photo, maison.cadre, true) : entiere];
+  progression?.(0.7);
+  const cadres = lecturesDePres((toitDeLaMaison(plusProbable(assembler(passes, W, H), N), W, H, profondeurEn(entiere, W)) || maison).boite, W, H);
+  for (const [k, c] of cadres.entries()) passes.push(await lireParties(photo, c, k < cadres.length - 1));
+  progression?.(0.85);
   const pix = photo.getContext('2d').getImageData(0, 0, W, H).data, lab = labImage(pix, N), lum = new Float32Array(N); for (let i = 0; i < N; i++) lum[i] = 0.299 * pix[i * 4] + 0.587 * pix[i * 4 + 1] + 0.114 * pix[i * 4 + 2];
   const r = facesParParties({ W, H, lab, lum, passes }); if (!r) return null;
-  const out = sortirFaces({ ...r, W, H, lum }); if (!out.length) return null;
+  const out = sortirFaces({ ...r, W, H, lum, precis: true }); if (!out.length) return null;
   // fenêtres de toit et panneaux solaires restent en place
   if (r.parties.some((v) => v === POSE)) out.panneaux = r.parties.map((v) => (v === POSE ? 1 : 0));
   return out;

@@ -30,3 +30,27 @@ dans `app/sw.js`.
 - Étiquettes : Mask2Former (`facebook/mask2former-swin-base-coco-panoptic`), classe « roof ». Le code est sous licence
   MIT (avec une partie Apache 2.0) ; la page du modèle indique « other » pour les poids. Il n'est pas dans l'appli.
 - Aucune photo de chantier ou de client n'a servi.
+
+# Reconnaître chaque partie de la maison (`parties/`)
+
+Depuis la v21, l'appli ne cherche plus seulement « toit ou pas toit » : une deuxième petite tête
+(`app/modele/profondeur/tete_parties.onnx`, environ 1 Mo) dit pour chaque endroit s'il s'agit de tuiles, d'une cheminée, d'un
+objet posé sur le toit (fenêtre de toit, panneau solaire), d'un mur, du ciel, d'un arbre ou d'une gouttière. Elle se sert des
+mesures internes de Depth Anything V2 Small, que l'appli calcule de toute façon pour connaître les pentes.
+
+```
+pip install torch transformers onnx onnxruntime scipy pillow numpy
+cd parties
+python etiqueter.py photos          # trois grands modèles dessinent les parties de chaque photo (environ 40 s par photo)
+python mesures.py mesures photos    # passe les photos et des gros plans dans le modèle de profondeur de l'appli
+python entrainer.py mesures tete.pt 9            # apprend la tête, note les photos mises de côté après chaque tour
+python entrainer.py mesures tete2.pt 7 tete.pt   # tour de plus, en partant de la tête précédente
+python exporter.py tete2.pt         # écrit app/modele/profondeur/tete_parties.onnx
+```
+
+- Photos : environ 210 façades du même jeu public belge, pour l'apprentissage seulement. Ni les photos du banc d'essai, ni aucune
+  photo de chantier ou de client n'ont servi. Aucune photo n'est dans ce dépôt.
+- Étiquettes : Mask2Former (toit, mur, ciel, arbres), Grounding DINO (`IDEA-Research/grounding-dino-base`, Apache 2.0) pour trouver
+  cheminées, fenêtres de toit, panneaux, lucarnes et gouttières, SAM 2.1 (`facebook/sam2.1-hiera-small`, Apache 2.0) pour leur
+  contour exact. Aucun de ces trois modèles n'est dans l'appli.
+- L'apprentissage montre plus souvent les lucarnes et les souches : un pignon en brique de la couleur des tuiles est le plus difficile.

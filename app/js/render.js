@@ -275,7 +275,8 @@ export async function preparerRendu(photo, pans, tuile, colorisId) {
   }
   // bord adouci sur un pixel, pour ne pas voir d'escalier entre les tuiles neuves et la photo
   // et vrai bord relu sur la photo (pas sur un chantier : les liteaux n'ont pas de bord franc)
-  const { alpha, fond } = detourer(src, couvre, flouBoite(couvre, W, H, 1), W, H, (i) => panIdx[i] >= 0 && !(pans[panIdx[i]].chantier && !(pans[panIdx[i]].plan || {}).echelle));
+  const { alpha, fond } = detourer(src, couvre, flouBoite(couvre, W, H, 1), W, H, (i) => panIdx[i] >= 0 && !(pans[panIdx[i]].chantier && !(pans[panIdx[i]].plan || {}).echelle),
+    pans.length > 0 && pans.every((p) => (p.plan || {}).precis));
   // le bord dépasse un peu le masque : chaque pixel du bord prend le versant de son voisin, de proche en proche
   for (let t = 0; t < 8; t++) {
     let reste = 0;
